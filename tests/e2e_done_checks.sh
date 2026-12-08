@@ -27,6 +27,13 @@ agents:
     capabilities:
       - planning
       - completion_review
+  - agent: Direction Agent
+    status: enabled
+    team: Product Team
+    roles:
+      - Direction Role
+    capabilities:
+      - approval
   - agent: Dev Agent
     status: enabled
     team: Product Team
@@ -199,13 +206,74 @@ set_status "$task_file" completion_review "Lead Agent" "Completion Role"
 "$repo_root/bin/aiops" task advance T-20261201-007 --target "$project" > /dev/null
 ruby -rjson -e 'r = JSON.parse(File.read(ARGV[0])); exit(r["risks"].empty? ? 0 : 1)' "$(latest_receipt T-20261201-007)" || fail "owned check changes should not be a risk"
 
-# 8. An unknown mode is an error.
-model 'done_checks: sometimes
-'
-write_task T-20261201-005
-if "$repo_root/bin/aiops" task advance T-20261201-005 --target "$project" > "$tmpdir/8.out" 2>&1; then
-  fail "unknown done_checks should be rejected"
+# 11. An older operating model without front matter is read from its table,
+#     and a model without done_checks never stops done.
+printf '# Operating Model\n\n| key | value |\n|---|---|\n| done_checks | `block` |\n' > "$project/.ai_project/operating_model.md"
+checks 'exit 1'
+write_task T-20261201-011
+if "$repo_root/bin/aiops" task advance T-20261201-011 --target "$project" > "$tmpdir/11.out" 2>&1; then
+  fail "a table-style done_checks block should apply"
 fi
-grep -q 'done_checks must be one of' "$tmpdir/8.out" || fail "unknown mode should be explained"
+grep -q 'done_checks: block' "$tmpdir/11.out" || fail "table-style block should explain the stop"
+printf '# Operating Model\n\nNo front matter here.\n' > "$project/.ai_project/operating_model.md"
+"$repo_root/bin/aiops" task advance T-20261201-011 --target "$project" > "$tmpdir/11b.out" 2>&1 || fail "a model without front matter should not stop done: $(cat "$tmpdir/11b.out")"
+[ "$(status_of T-20261201-011)" = done ] || fail "a model without front matter should reach done"
+
+# 12. Blocking and resuming keeps the start baseline, so a lowered mode is still seen.
+model 'done_checks: block
+'
+checks 'exit 0'
+write_task T-20261201-012
+task_file="$project/.ai_project/tasks/active/T-20261201-012.md"
+set_status "$task_file" approved "Dev Agent" "Execution Role"
+"$repo_root/bin/aiops" task accept T-20261201-012 --target "$project" > /dev/null
+"$repo_root/bin/aiops" task transition T-20261201-012 --target "$project" --to blocked --role "Execution Role" --by "Dev Agent" --blocker "waiting" --next-decision "resume" > /dev/null
+grep -q '^blocked_from: in_progress' "$task_file" || fail "blocked should record blocked_from"
+sed -i.bak -e 's/^target_agent: .*/target_agent: Dev Agent/' -e 's/^target_role: .*/target_role: Execution Role/' "$task_file" && rm -f "$task_file.bak"
+model 'done_checks: off
+'
+"$repo_root/bin/aiops" task accept T-20261201-012 --target "$project" > "$tmpdir/12.out" || fail "a Task blocked after start should resume"
+grep -q '^blocked_from:' "$task_file" && fail "resuming should clear blocked_from"
+resume_receipt="$(ls -t "$project"/.ai_project/reports/T-20261201-012_blocked_to_in_progress_*-transition-receipt.json | head -1)"
+grep -q project_checks_digest "$resume_receipt" && fail "resuming should not take a new checks baseline"
+set_status "$task_file" completion_review "Lead Agent" "Completion Role"
+"$repo_root/bin/aiops" task advance T-20261201-012 --target "$project" > /dev/null
+ruby -rjson -e 'r = JSON.parse(File.read(ARGV[0])); exit(r["risks"].join("\n").include?("lowered from block to off") ? 0 : 1)' "$(latest_receipt T-20261201-012)" || fail "a mode lowered while blocked should be a risk"
+
+# 13. A Task blocked before approval does not resume with task accept.
+write_task T-20261201-013
+task_file="$project/.ai_project/tasks/active/T-20261201-013.md"
+set_status "$task_file" scoped "Lead Agent" "Lead Role"
+"$repo_root/bin/aiops" task transition T-20261201-013 --target "$project" --to blocked --role "Lead Role" --blocker "unclear" --next-decision "rescope" > /dev/null
+grep -q '^blocked_from: scoped' "$task_file" || fail "blocked from scoped should be recorded"
+sed -i.bak -e 's/^target_agent: .*/target_agent: Dev Agent/' -e 's/^target_role: .*/target_role: Execution Role/' "$task_file" && rm -f "$task_file.bak"
+if "$repo_root/bin/aiops" task accept T-20261201-013 --target "$project" > "$tmpdir/13.out" 2>&1; then
+  fail "a Task blocked before approval should not start"
+fi
+grep -q 'blocked before it was approved' "$tmpdir/13.out" || fail "the refusal should explain the reason"
+
+# 14. Unknown done_checks runs as warn and is recorded as a risk.
+model 'done_checks: Sometimes
+'
+write_task T-20261201-014
+"$repo_root/bin/aiops" task advance T-20261201-014 --target "$project" > "$tmpdir/14.out" || fail "an unknown done_checks should not stop done"
+ruby -rjson -e 'r = JSON.parse(File.read(ARGV[0])); exit(r["risks"].join("\n").include?("is not one of warn, block, off") && r["project_checks"]["mode"] == "warn" ? 0 : 1)' "$(latest_receipt T-20261201-014)" || fail "an unknown done_checks should be a risk"
+
+# 15. workflow_policy skip_scoped_for_simple_tasks: a light Task goes from proposed to approved.
+model 'workflow_policy: skip_scoped_for_simple_tasks
+'
+write_task T-20261201-015
+task_file="$project/.ai_project/tasks/active/T-20261201-015.md"
+sed -i.bak -e 's/^workflow: .*/workflow: docs/' -e 's/^type: .*/type: docs/' -e 's#^  - src/$#  - docs/#' "$task_file" && rm -f "$task_file.bak"
+set_status "$task_file" proposed "Lead Agent" "Lead Role"
+"$repo_root/bin/aiops" task advance T-20261201-015 --target "$project" > "$tmpdir/15.out" 2>&1 || fail "skip scoped advance failed: $(cat "$tmpdir/15.out")"
+[ "$(status_of T-20261201-015)" = approved ] || fail "a light Task should skip scoped under the policy (got $(status_of T-20261201-015))"
+model ''
+write_task T-20261201-016
+task_file="$project/.ai_project/tasks/active/T-20261201-016.md"
+sed -i.bak -e 's/^workflow: .*/workflow: docs/' -e 's/^type: .*/type: docs/' -e 's#^  - src/$#  - docs/#' "$task_file" && rm -f "$task_file.bak"
+set_status "$task_file" proposed "Lead Agent" "Lead Role"
+"$repo_root/bin/aiops" task advance T-20261201-016 --target "$project" > /dev/null
+[ "$(status_of T-20261201-016)" = scoped ] || fail "without the policy proposed should go to scoped"
 
 printf '%s\n' "ok: done checks"

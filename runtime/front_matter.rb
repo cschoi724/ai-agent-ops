@@ -22,8 +22,11 @@ module FrontMatter
 
   module_function
 
+  # CRLF files and spaces after the opening marker are accepted; the body
+  # comes back with LF line endings.
   def split(text, label)
-    raise Error, "YAML front matter required: #{label}" unless text.start_with?("---\n")
+    text = text.gsub("\r\n", "\n")
+    raise Error, "YAML front matter required: #{label}" unless text.match?(/\A---[ \t]*\n/)
 
     lines = text.lines
     closing = lines[1..-1].find_index { |line| line.strip == "---" }

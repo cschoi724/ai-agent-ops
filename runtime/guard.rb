@@ -490,8 +490,9 @@ module AiopsGuard
       return script_reason(operands.first, shell: true) if %w[source .].include?(name) && operands.first
       return shell_command_reason(args) if SHELLS.include?(name)
 
-      # The shell expands globs before the command runs; check what they match now.
-      operands = expand_globs(operands)
+      # The shell expands globs before the command runs; check what they match
+      # now, only for the commands whose operands are checked below.
+      operands = expand_globs(operands) if GLOB_CHECKED.include?(name) || WRITE_ANY_ARG.include?(name) || WRITE_LAST_ARG.include?(name) || INPLACE_EDITORS.include?(name)
       if %w[rm rmdir unlink shred mv].include?(name)
         hit = operands.find { |arg| @project.covers_history?(arg, @cwd) }
         return "#{name} 명령이 기록보관소의 #{hit} 를 지우거나 옮깁니다. #{HISTORY_HINT}" if hit
@@ -537,14 +538,16 @@ module AiopsGuard
     end
 
     GLOB_CHARS = /[*?\[]/.freeze
+    GLOB_CHECKED = %w[rm rmdir unlink shred mv].freeze
 
     # Like the shell: a pattern lists the paths it matches (a leading dot only
     # by a pattern that starts with one), or stays as written when none match.
+    # sh without globstar reads ** as *, so Ruby's recursive ** is not used.
     def expand_globs(operands)
       operands.flat_map do |arg|
         next [arg] unless arg.match?(GLOB_CHARS)
 
-        matches = Dir.glob(arg, base: @cwd).sort
+        matches = Dir.glob(arg.gsub(/\*{2,}/, "*"), base: @cwd).sort
         matches.empty? ? [arg] : matches
       end
     end

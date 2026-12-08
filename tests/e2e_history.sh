@@ -111,6 +111,9 @@ printf -- '- 토큰: %s\n' "$fake_token" >> "$secret_dir/notes.md"
 if "$aiops" history lint --target "$project" > "$tmpdir/lint-secret.out" 2>&1; then fail "a token in a record should fail lint"; fi
 grep -q "2026-01-20-secret-check: looks like a credential at 2026-01-20-secret-check/notes.md:1 (GitHub token)" "$tmpdir/lint-secret.out" || { cat "$tmpdir/lint-secret.out" >&2; fail "lint should point at the credential"; }
 grep -q "$fake_token" "$tmpdir/lint-secret.out" && fail "lint must not print the credential"
+printf -- '- 키: api_key: xoq81KdP2mZqT7\n' > "$secret_dir/notes.md"
+if "$aiops" history lint --target "$project" > "$tmpdir/lint-xsecret.out" 2>&1; then fail "a value starting with x should still be a credential"; fi
+grep -q "password or token value" "$tmpdir/lint-xsecret.out" || { cat "$tmpdir/lint-xsecret.out" >&2; fail "lint should name the credential kind"; }
 rm -rf "$secret_dir"
 grep -v '2026-01-20-secret-check' "$project/.ai_project/history/INDEX.md" > "$tmpdir/index" && cp "$tmpdir/index" "$project/.ai_project/history/INDEX.md"
 

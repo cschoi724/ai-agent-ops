@@ -4809,6 +4809,10 @@ EOF
       date_value="$(date +%Y-%m-%d)"
       actor_label="${actor:-$role}"
 
+      # task accept resumes a blocked Task only when it was blocked after approval.
+      blocked_from_value="__AIOPS_NULL__"
+      [ "$to_status" != "blocked" ] || blocked_from_value="$from_status"
+
       transition_tmp="${TMPDIR:-/tmp}/aiops-task-transition-${task_id}-$$.md"
       cp "$task_file" "$transition_tmp" || die "failed to stage task transition"
 
@@ -4845,6 +4849,7 @@ EOF
               "lock_session=__AIOPS_NULL__" \
               "blocker=${blocker:-__AIOPS_NULL__}" \
               "next_decision=${next_decision:-__AIOPS_NULL__}" \
+              "blocked_from=$blocked_from_value" \
               "status_ref=$status_ref" \
               "status_ref_sha=$status_ref_sha" \
               "base_ref=$status_ref" \
@@ -4858,7 +4863,8 @@ EOF
               "locked_at=__AIOPS_NULL__" \
               "lock_session=__AIOPS_NULL__" \
               "blocker=${blocker:-__AIOPS_NULL__}" \
-              "next_decision=${next_decision:-__AIOPS_NULL__}"
+              "next_decision=${next_decision:-__AIOPS_NULL__}" \
+              "blocked_from=$blocked_from_value"
           fi
           ;;
       esac
@@ -7249,6 +7255,7 @@ cmd_release_check() {
     "$core/runtime/history.rb" \
     "$core/runtime/front_matter.rb" \
     "$core/runtime/project_model.rb" \
+    "$core/runtime/operating_model.rb" \
     "$core/runtime/project_snapshot.rb" \
     "$core/runtime/project_inspect.rb" \
     "$core/runtime/project_context.rb" \

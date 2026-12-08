@@ -117,6 +117,8 @@ expect 2 "find -exec rm over history" "$(bash_payload "find .ai_project -name RE
 expect 0 "find -exec rm elsewhere" "$(bash_payload "find src -name x -exec rm {} +")"
 expect 0 "rm a glob elsewhere" "$(bash_payload "rm -rf src/*.tmp")"
 expect 0 "rm * does not match dot folders" "$(bash_payload "rm -rf *")"
+expect 2 "rm ** reads like the shell (one level)" "$(bash_payload "rm -rf .ai_project/**")"
+expect 0 "ls with a glob is not checked" "$(bash_payload "ls .ai_project/**/*.md")"
 
 # --- without ruby the hook blocks instead of letting calls through ---
 set +e

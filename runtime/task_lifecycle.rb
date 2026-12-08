@@ -12,6 +12,7 @@ require "tempfile"
 require "tmpdir"
 require "yaml"
 require_relative "front_matter"
+require_relative "operating_model"
 require_relative "agent_identity"
 require_relative "guard"
 require_relative "task_risk_profile"
@@ -34,6 +35,9 @@ class TaskLifecycle
   }.freeze
 
   ACCEPT_FROM = %w[approved blocked verification_ready verification_passed].freeze
+  # Statuses a Task reaches only after approval; a blocked Task resumes only
+  # when it was blocked from one of them.
+  STARTED_STATUSES = %w[approved in_progress verification_ready verification_in_progress verification_passed completion_review].freeze
   ROLE_CAPABILITY = {
     "Direction Role" => /direction|priority|approval|scope/,
     "Lead Role" => /planning|scope|dependency|coordination|lead/,
@@ -179,12 +183,7 @@ class TaskLifecycle
       raise LifecycleError, "agent registry identity token is not unique: #{collisions.join(', ')}"
     end
 
-    catalog_path = if File.file?(File.join(@target, ".ai", "runtime", "workflows.json"))
-                     File.join(@target, ".ai", "runtime", "workflows.json")
-                   else
-                     File.join(__dir__, "workflows.json")
-                   end
-    @catalog = JSON.parse(File.read(catalog_path))
+    @catalog = OperatingModel.catalog(@target)
     @workflow = resolve_workflow(@task["workflow"])
     raise LifecycleError, "workflow not found: #{@task['workflow']}" if @workflow.empty?
     @risk_profile = TaskRiskProfiles.evaluate(task: @task, target: @target, catalog: @catalog)
@@ -199,21 +198,16 @@ class TaskLifecycle
     raise LifecycleError, e.message
   end
 
-  def resolve_workflow(workflow_id, seen = [])
-    return {} if workflow_id.nil? || seen.include?(workflow_id)
-    workflows = @catalog.fetch("workflows", {})
-    entry = workflows[workflow_id] || workflows[@catalog["default_workflow"]] || {}
-    return entry unless entry["inherits"]
-    parent = resolve_workflow(entry["inherits"], seen + [workflow_id])
-    parent.merge(entry) do |key, parent_value, child_value|
-      key == "statuses" ? parent_value.merge(child_value || {}) : (child_value.nil? ? parent_value : child_value)
-    end
+  def resolve_workflow(workflow_id)
+    OperatingModel.resolve_workflow(@catalog, workflow_id)
   end
 
   def resolve_transition
     @from = @task["status"].to_s
     @to = if @command == "advance" && @from == "in_progress" && @risk_profile["selected_profile"] == "light"
             "completion_review"
+          elsif @command == "advance" && @from == "proposed" && OperatingModel.skip_scoped?(@target, @workflow, @risk_profile)
+            "approved"
           else
             HAPPY_PATH[@from]
           end
@@ -224,6 +218,9 @@ class TaskLifecycle
     end
     if @command == "advance" && ACCEPT_FROM.include?(@from)
       raise LifecycleError, "task #{@task_id} is waiting for its assigned owner; use task accept"
+    end
+    if @from == "blocked" && !resumable_after_block?
+      raise LifecycleError, "#{@task_id} was blocked before it was approved, so task accept cannot start it; move it to scoped as Lead Role (aiops task transition #{@task_id} --to scoped) and approve it again"
     end
 
     transitions = Array(@workflow["transitions"])
@@ -428,6 +425,16 @@ class TaskLifecycle
     end.compact
   end
 
+  # blocked_from is written by task transition --to blocked. Tasks blocked
+  # before that field existed resume when a receipt shows they were approved
+  # or started.
+  def resumable_after_block?
+    from = @task["blocked_from"].to_s.strip
+    return STARTED_STATUSES.include?(from) unless from.empty?
+
+    task_receipts.any? { |receipt| %w[approved in_progress].include?(receipt.dig("transition", "to")) }
+  end
+
   def owner_approval_receipts
     task_receipts.select { |receipt| receipt["owner_approved"] == true && receipt.dig("transition", "to") == "approved" }
   end
@@ -489,7 +496,8 @@ class TaskLifecycle
     # but transition receipts are not, so a status edited to approved by hand
     # (or set by an older command) cannot start without the Owner.
     if %w[approved blocked].include?(@from) && @to == "in_progress" && owner_approval_scope? && owner_approval_receipts.empty?
-      raise LifecycleError, "#{@task_id} has no Owner approval record, so it cannot start; move it back (aiops task transition #{@task_id} --to blocked, then --to scoped as Lead Role) and let the Owner (user) run aiops approve"
+      steps = @from == "blocked" ? "move it to scoped as Lead Role (aiops task transition #{@task_id} --to scoped)" : "move it back (aiops task transition #{@task_id} --to blocked, then --to scoped as Lead Role)"
+      raise LifecycleError, "#{@task_id} has no Owner approval record, so it cannot start; #{steps} and let the Owner (user) run aiops approve"
     end
     check("owner_approval", true, @options[:owner_approved] ? "Owner approved the Task" : "Owner approval not required for this transition")
   end
@@ -578,10 +586,8 @@ class TaskLifecycle
   end
 
   def validate_canonical
-    model_path = File.join(@target, ".ai_project", "operating_model.md")
-    return check("canonical", true, "canonical status ref is not configured") unless File.file?(model_path)
-    model, = read_front_matter(model_path)
-    ref = model["canonical_status_ref"].to_s
+    ref = OperatingModel.value(@target, "canonical_status_ref").to_s.strip
+    ref = "" if %w[null none unresolved pending pending_decision].include?(ref) || ref.start_with?("{{")
     return check("canonical", true, "canonical status ref is not configured") if ref.empty?
 
     sha, error, status = Open3.capture3("git", "-C", @target, "rev-parse", "#{ref}^{commit}")
@@ -661,23 +667,29 @@ class TaskLifecycle
   DEFAULT_DONE_CHECK_TIMEOUT_MINUTES = 30
   CHECK_LOG_TAIL_LINES = 40
 
+  # Returns [mode, minutes, problem]. An unknown mode runs as warn and the
+  # problem is recorded as a risk, so a typo never stops every done.
   def done_check_settings
-    model_path = File.join(@target, ".ai_project", "operating_model.md")
-    model = File.file?(model_path) ? read_front_matter(model_path).first : {}
-    value = model["done_checks"]
+    value = OperatingModel.value(@target, "done_checks")
     # YAML 1.1 reads a bare `off` as false.
-    mode = value == false ? "off" : (value.nil? ? "warn" : value.to_s.strip)
-    raise LifecycleError, "operating model done_checks must be one of #{DONE_CHECK_MODES.join(', ')}: #{mode}" unless DONE_CHECK_MODES.include?(mode)
+    mode = value == false ? "off" : (value.nil? ? "warn" : value.to_s.strip.downcase)
+    problem = nil
+    unless DONE_CHECK_MODES.include?(mode)
+      problem = "operating model done_checks #{mode.inspect} is not one of #{DONE_CHECK_MODES.join(', ')}; ran as warn"
+      mode = "warn"
+    end
 
-    minutes = model["done_checks_timeout_minutes"]
+    minutes = OperatingModel.value(@target, "done_checks_timeout_minutes")
+    minutes = Integer(minutes, exception: false) if minutes.is_a?(String)
     minutes = DEFAULT_DONE_CHECK_TIMEOUT_MINUTES unless minutes.is_a?(Numeric) && minutes.positive?
-    [mode, minutes]
+    [mode, minutes, problem]
   end
 
   def run_project_checks
     return unless @to == "done"
 
-    mode, minutes = done_check_settings
+    mode, minutes, problem = done_check_settings
+    @options[:risks] << problem if problem
     # Compared before anything else, so removing run.sh is reported too.
     note_check_changes(mode)
     script = File.join(@target, TaskWorktree::CHECKS_DIR, "run.sh")
@@ -833,7 +845,9 @@ class TaskLifecycle
       @receipt["rework_limit"] = [rework_limit, rework_count].max
     end
     @receipt["project_checks"] = @project_checks if @project_checks
-    if @to == "in_progress" && (digest = project_checks_digest)
+    # The baseline is taken when work starts after approval; resuming a
+    # blocked Task keeps it, so a change made while blocked is still seen.
+    if @from == "approved" && @to == "in_progress" && (digest = project_checks_digest)
       @receipt["project_checks_digest"] = digest
       @receipt["done_checks_mode"] = done_check_settings.first
     end
@@ -869,6 +883,7 @@ class TaskLifecycle
     end
     task["updated_at"] = @date_only
     task["transition_receipt_path"] = @receipt_relative
+    task.delete("blocked_from") if @from == "blocked"
     if @options[:owner_approved]
       task["approved_by"] = "owner"
       task["rework_limit"] = [rework_limit, rework_count].max

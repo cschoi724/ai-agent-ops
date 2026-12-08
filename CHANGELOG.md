@@ -24,7 +24,8 @@
 
 - The Owner approval gate can no longer be skipped. `aiops task transition` now moves a Task only to `proposed`, `scoped`, `blocked`, `rework_requested`, or `cancelled`; approval, work, verification, and done go through `aiops approve`, `aiops task accept`, and `aiops task advance`, which apply Owner approval, evidence, receipts, and done checks. Before, `task transition --to approved` or `--to done` skipped those gates.
 - In teams with an Operator, a Task can start (approved to in_progress) only with an Owner approval receipt, so a status edited to approved in the Task file cannot start work. Receipts cannot be written by agents.
-- `aiops task accept` resumes a blocked Task (blocked to in_progress) with the same checks as starting it, including the Owner approval receipt and the `allowed_paths` overlap check. Before, teams resumed with `task transition`.
+- `aiops task accept` resumes a blocked Task (blocked to in_progress) with the same checks as starting it, including the Owner approval receipt and the `allowed_paths` overlap check. Before, teams resumed with `task transition`. Only a Task blocked after approval resumes this way: `task transition --to blocked` records `blocked_from`, and a Task blocked before approval goes back to scoped instead.
+- With `workflow_policy: skip_scoped_for_simple_tasks`, `aiops task advance` (or `aiops approve` in Operator teams) moves a light-profile Task from proposed straight to approved, as the policy describes. The approval rules for entering approved still apply.
 
 ### Fixed
 
@@ -35,6 +36,9 @@
 - `find ... -exec rm` (and `-execdir`, `-ok`, and `mv`, `unlink`, `shred`) over the history folder is blocked like `find -delete`.
 ### Changed
 
+- Unknown `done_checks` values run as `warn` and are recorded as a risk instead of stopping every done. The lifecycle reads the operating model leniently (older table-style models included), so a model without front matter no longer stops Task transitions.
+- The front matter reader accepts CRLF files and spaces after the opening `---`.
+- The guard expands globs only for the commands whose operands it checks, and reads `**` as the shell does.
 - One front matter reader (`runtime/front_matter.rb`) replaces ten copies in the runtime. State-changing commands still stop on a broken file with the same messages; listings skip it.
 - `aiops project dashboard`, `snapshot`, `inspect`, `context` and `health` moved from inline Ruby in `bin/aiops` to `runtime/project_*.rb`, sharing one set of readers (`runtime/project_model.rb`). The larger `aiops validate` checks moved to `runtime/validate_*.rb`. Output is unchanged; `bin/aiops` went from about 13,600 to 7,800 lines.
 

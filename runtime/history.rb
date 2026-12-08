@@ -204,8 +204,6 @@ module History
     text[/^##\s+#{Regexp.escape(heading)}\s*\n(.*?)(?=^##\s|\z)/m, 1]
   end
 
-  # Returns [errors, notes]. Records with the v1 front matter get the full
-  # rules; older records only get notes, so existing archives are not blocked.
   # Shapes of common credentials. Lint reports the file and line, never the value.
   SECRET_PATTERNS = {
     "GitHub token" => /\b(gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,})/,
@@ -213,7 +211,7 @@ module History
     "AWS access key" => /\bAKIA[0-9A-Z]{16}\b/,
     "Slack token" => /\bxox[abprs]-[A-Za-z0-9-]{10,}/,
     "private key" => /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
-    "password or token value" => /\b(password|passwd|secret|api[_-]?key|access[_-]?token)\b\s*[:=]\s*["']?(?![<{$*x.]{1,3})[^\s"'<>]{8,}/i
+    "password or token value" => /\b(password|passwd|secret|api[_-]?key|access[_-]?token)\b\s*[:=]\s*["']?(?!x{3,}|\*{3,}|\.{3}|[<{$])[^\s"'<>]{8,}/i
   }.freeze
 
   def secret_hits(root, files)
@@ -228,6 +226,8 @@ module History
     end
   end
 
+  # Returns [errors, notes]. Records with the v1 front matter get the full
+  # rules; older records only get notes, so existing archives are not blocked.
   def lint(root)
     errors = []
     notes = []

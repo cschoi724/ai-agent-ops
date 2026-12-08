@@ -207,8 +207,22 @@ end
 
 # Undecided operating settings are front matter values left as
 # pending_decision (or unresolved). Words in reports, records, and
-# check code are not decisions, so they are not counted.
-unresolved_fields = operating.select { |_key, value| %w[pending_decision unresolved].include?(value.to_s.strip) }.keys
+# check code are not decisions, so they are not counted. An older operating
+# model without front matter keeps its settings in a table or as key: value
+# lines, so those are read only when there is no front matter.
+undecided = %w[pending_decision unresolved]
+unresolved_fields = operating.select { |_key, value| undecided.include?(value.to_s.strip) }.keys
+if operating.empty? && File.file?(operating_path)
+  File.foreach(operating_path) do |line|
+    if line.include?("|")
+      cells = line.split("|").map { |cell| cell.strip.gsub(/\A`|`\z/, "") }
+      unresolved_fields << cells[1] if cells.length >= 4 && !cells[1].empty? && undecided.include?(cells[2])
+    elsif line =~ /\A\s*([A-Za-z_][A-Za-z0-9_]*):\s*`?(pending_decision|unresolved)`?\s*\z/
+      unresolved_fields << Regexp.last_match(1)
+    end
+  end
+  unresolved_fields.uniq!
+end
 unresolved_count = unresolved_fields.length
 if unresolved_count.positive?
   add.call("warn", "unresolved_decisions_present", "#{unresolved_count} operating model setting(s) still undecided: #{unresolved_fields.join(", ")}")

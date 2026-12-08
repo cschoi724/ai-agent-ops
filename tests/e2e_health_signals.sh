@@ -48,4 +48,8 @@ model pending_decision
 [ "$(signal unresolved)" = 1 ] || fail "a pending_decision setting should count"
 signal unresolved_message | grep -q 'branch_pr' || fail "the undecided setting should be named"
 
+printf '# Operating Model\n\n| key | value |\n|---|---|\n| branch_pr | `pending_decision` |\n| project | SignalsFixture |\n' > "$project/.ai_project/operating_model.md"
+[ "$(signal unresolved)" = 1 ] || fail "an older table-style model should count undecided settings"
+signal unresolved_message | grep -q 'branch_pr' || fail "the undecided table setting should be named"
+
 printf '%s\n' "ok: health signals"

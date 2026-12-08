@@ -4,7 +4,7 @@ set -eu
 repo_root="$(CDPATH= cd "$(dirname "$0")/.." && pwd)"
 aiops="$repo_root/bin/aiops"
 tmpdir="$(mktemp -d /tmp/aiops-e2e-orchestrate.XXXXXX)"
-trap 'rm -rf "$tmpdir"' EXIT INT TERM
+trap "[ -n \"${KEEP:-}\" ] || rm -rf \"$tmpdir\"" EXIT INT TERM
 
 fail() {
   printf '%s\n' "$1" >&2
@@ -245,5 +245,19 @@ ruby -rjson -e '
   separated = receipts.select { |receipt| ["Execution Role", "Verification Role"].include?(receipt.dig("actor", "role")) }
   abort "Operator acted as Execution or Verification" if separated.any? { |receipt| receipt.dig("actor", "agent") == "Lead Agent" }
 ' "$project" || fail "receipt audit failed"
+
+# --- workflow_policy skip_scoped_for_simple_tasks: the Owner approves a light proposed Task directly ---
+printf -- '---\nschema: aiops.operating_model.v1\nproject: OrchestrateFixture\nworkflow_policy: skip_scoped_for_simple_tasks\n---\n\n# Operating Model\n' > "$project/.ai_project/operating_model.md"
+skip_task="T-20261117-009"
+skip_file="$project/.ai_project/tasks/active/$skip_task.md"
+sed -e "s/$task/$skip_task/g" -e 's/^status: .*/status: proposed/' -e 's/^type: .*/type: docs/' -e 's/^workflow: .*/workflow: docs/' \
+  -e 's/^target_agent: .*/target_agent: Lead Agent/' -e 's/^target_role: .*/target_role: Lead Role/' \
+  -e 's#^\( *\)- src/$#\1- docs/#' -e 's/^title: .*/title: Fix typo/' -e 's/^approved_by: .*/approved_by:/' \
+  -e 's/^locked_by: .*/locked_by:/' -e 's/^transition_receipt_path: .*//' "$task_file" > "$skip_file"
+sed -i.bak '/^# Login retry/,$d' "$skip_file" && rm -f "$skip_file.bak" && printf '# Fix typo\n' >> "$skip_file"
+"$aiops" orchestrate plan "$skip_task" --target "$project" --operator "Lead Agent" --json > "$tmpdir/plan.json"
+[ "$(field next.requires_owner_approval)" = "true" ] || { cat "$tmpdir/plan.json" >&2; fail "a light proposed Task should wait for the Owner under skip_scoped_for_simple_tasks"; }
+"$aiops" approve 009 --target "$project" > "$tmpdir/approve.out" 2>&1 || { cat "$tmpdir/approve.out" >&2; fail "aiops approve should approve a light proposed Task under the skip policy"; }
+[ "$(sed -n 's/^status: //p' "$skip_file" | head -1)" = "approved" ] || fail "the light proposed Task should become approved"
 
 printf '%s\n' "ok: orchestrate"
