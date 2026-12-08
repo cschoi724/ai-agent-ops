@@ -79,20 +79,20 @@ aiops (sh)
 - **POSIX sh에는 지역 변수가 없다.** 함수 안에서 `failed`, `adapter`, `target` 같은 흔한 이름에 값을 넣으면 호출한 쪽 값이 바뀐다. 실제로 `check_conditional_project_files`의 `failed=0`이 validate/doctor 실패를 지웠고, `seed_adapter`의 `adapter=`가 `--adapter both`를 덮어썼다. 헬퍼 함수는 고유한 변수 이름을 쓴다.
 - Ruby heredoc(`<<~X`, `%(...)`) 안에 sh 코드를 넣으면 ``가 Ruby 보간으로 바뀌고 들여쓰기가 지워진다. bin/aiops 수정은 Edit 도구나 작은따옴표 heredoc을 쓴다.
 
-### 4.2 `bin/aiops` 지도 (v0.16.0 기준 대략 줄 번호)
+### 4.2 `bin/aiops` 지도 (줄 번호는 v0.16.0 기준 대략값, project·validate 분리 뒤로는 맞지 않음)
 
 | 영역 | 함수 / 위치 |
 |---|---|
 | 도움말 | `usage_all` (4), `usage_quick` (190), `usage_machine` (255), `usage_command_help` (310), `cmd_help` (696) |
 | 공용 헬퍼 | `die`, `info`, `check_required_file/dir`, `task_field_value`, `project_field_value`, `conditional_project_file_*` (733~950) |
-| 검증 | `validate_front_matter` (950, 300줄 inline), `validate_project_relationships` (1279), `validate_project_status_requirements` (1466), `validate_project` (1661) |
+| 검증 | `validate_front_matter`, `validate_project_relationships`, `validate_project_status_requirements`, `validate_project`: sh는 순서와 실패 집계만 하고 검사는 `runtime/validate_front_matter.rb`, `validate_relationships.rb`, `validate_status_requirements.rb` |
 | Task 헬퍼 | `task_find_file`, `task_next_id`, `task_update_front_matter`, `task_transition_allowed`, `workflow_status_field` (1741~2020) |
 | 상태 공유 | `cmd_status_ref`, `cmd_sync_status`, `cmd_worktree` (2302~2490) |
 | 마이그레이션 | `cmd_migrate_verify`, `cmd_migrate` (2737~3090) |
 | Registry | `registry_agents_for_role`, `registry_resolve_identity` (3235~3344) |
 | seed / doctor | `cmd_seed` (3432), `cmd_doctor` (3536) |
-| **project** | `cmd_project`: `dashboard` (렌더러 inline 약 2,900줄, 아직 sh 안에 있음). `snapshot` / `inspect` / `context` / `health` 는 옵션만 sh에서 읽고 계산은 `runtime/project_*.rb` |
-| validate | `cmd_validate` (8942): schema별 validator 다수 |
+| **project** | `cmd_project`: 옵션 읽기와 검사만 sh에 있다. 계산·출력은 `runtime/project_dashboard.rb`(snapshot·health JSON을 stdin으로 받아 렌더링), `project_snapshot.rb`, `project_inspect.rb`, `project_context.rb`, `project_health.rb` |
+| validate | `cmd_validate`: schema별 validator 다수. 큰 검사는 `runtime/validate_policy_rules.rb`, `validate_workflow_catalog.rb`, `validate_schema.rb`(JSON schema 공통), `validate_identity_audit.rb` |
 | task | `cmd_task` (9849): create/status/profile → risk_profile.rb, accept/advance → task_lifecycle.rb, close → task_cleanup.rb, transition/lock/unlock 은 sh |
 | 기타 | `cmd_action` (10516), `cmd_handoff` (10965), `cmd_session_guide` (11265), `cmd_policy` (11388), `cmd_agent` (11580), `cmd_model` (11611), `cmd_role` (11632), `cmd_knowledge` (11912), `cmd_ci` (12140), `cmd_export` (12226), `cmd_version/update` (12428), `cmd_release_check` (12539), `cmd_bootstrap_guide` (12871), `cmd_user_dashboard_view` (13006), `main` (13102) |
 
@@ -113,6 +113,8 @@ aiops (sh)
 | `guard.rb` | `aiops guard`: 보호 hook 판정(Claude/Codex 공통 payload, fail-closed). 보호 대상은 `.ai/`, Agent Registry의 Operator Role 보유자, 공유 팀 폴더의 폴더 전체 git 명령(`git add .`, `commit -a`, `reset --hard` 등), 지난 history 기록(덧붙이기만, `append_only?`·`covers_history?`)(파일 수정 도구 결과를 `RegistryCheck`로 계산해 비교, 셸 수정은 차단, Bootstrap 생성은 허용, `allow-structure-edit`로 기한부 해제), transition receipt, `.git/hooks`·`config`·`aiops`. Owner 전용 명령(`--owner-approved`, `--no-verify`, `core.hooksPath`, `write-core-digest`, registry `--apply`) 차단, pre-commit, core 무결성(digest / git clean) | `module AiopsGuard` |
 | `orchestrate.rb` | `aiops orchestrate plan`: Operator 세션의 다음 단계·담당 subagent·명령·Owner 정지 지점 계산(읽기 전용, gate 단계는 lifecycle `--check`로 사전 확인), `orchestrate next`(팀 전체·동시 진행 한도), `aiops approve [--all]`(Owner 승인 단축) | `class OrchestrationPlan`, `TeamPlan`, `OwnerApproval` |
 | `project_model.rb` | project 명령 공통 reader(`front_matter`→`FrontMatter`, `value_from`, `legacy_field`, `table_value`, `git`, `files_under` 등). 각 스크립트가 최상위에서 `include ProjectModel` 한다. 규칙이 다른 곳만 그 스크립트에 같은 이름 메서드를 다시 정의한다 | `module ProjectModel` |
+| `validate_*.rb` | `aiops validate` 검사 스크립트 7개(front matter, 관계, 상태 요구사항, policy rules, workflow catalog, JSON schema, identity audit). 예전 inline Ruby를 그대로 옮겼고 위치 인자를 받는다. front matter 헬퍼는 아직 각자 갖고 있다(검사 규칙이 project 명령과 달라 합치지 않음) | 스크립트(클래스 없음) |
+| `project_dashboard.rb` | `aiops project dashboard` 렌더러(terminal / tree / mermaid / html / json). 위치 인자 17개와 stdin(snapshot JSON, health JSON, github JSON을 구분선으로 이은 것)을 받는다. html 탐색기 JS는 `%q@ ... @` 문자열 안에 있어 들여쓰기가 그대로 출력된다 | 스크립트(클래스 없음) |
 | `project_snapshot.rb` / `project_inspect.rb` / `project_context.rb` / `project_health.rb` | `aiops project snapshot/inspect/context/health` 계산·출력. `bin/aiops`가 옵션을 읽고 위치 인자로 넘긴다(예전 inline Ruby를 그대로 옮김) | 스크립트(클래스 없음) |
 | `front_matter.rb` | YAML front matter 공통 reader. `split`/`read`(오류면 `FrontMatter::Error`, 상태 변경용), `data`(깨지면 nil, 목록용), `problem`(doctor 깨진 Task 파일 경고). runtime의 front matter 읽기는 모두 여기로 모은다 | `module FrontMatter` |
 | `task_worktree.rb` | 병렬 Task(공유 팀 폴더): 수 제한 없음, 시작 시 같은 팀·폴더 진행 중 Task와 `allowed_paths` 겹침 검사(`start_problem`), 변경 경로 검사에서 이웃 Task 경로 제외(`neighbor_paths`), `aiops worktree checks`(`.ai_project/checks` 프로젝트 점검) | `module TaskWorktree` |
@@ -140,7 +142,7 @@ project dashboard = snapshot JSON + health JSON (+ github JSON) 을 stdin으로 
   → terminal / tree / mermaid / html / json(aiops.project_dashboard.v1), --serve
 ```
 
-**주의**: snapshot / health / inspect / validate / doctor 는 같은 `.ai_project`를 **각자 따로 파싱**한다. `front_matter`, `legacy_field`, `table_value`, `scalar_string` 같은 헬퍼가 `bin/aiops` 안에 여러 벌 복제돼 있다(snapshot / inspect / context / health 는 `runtime/project_model.rb` 하나를 쓰지만, dashboard·validate·doctor 쪽 `bin/aiops` inline Ruby에는 아직 사본이 남아 있다). 판단 규칙을 바꾸면 **모든 사본**을 함께 고치고 `tests/e2e_project_state_consistency.sh`로 일치를 확인한다.
+**주의**: snapshot / health / inspect / validate / doctor 는 같은 `.ai_project`를 **각자 따로 파싱**한다. `front_matter`, `legacy_field`, `table_value`, `scalar_string` 같은 헬퍼가 `bin/aiops` 안에 여러 벌 복제돼 있다(snapshot / inspect / context / health 는 `runtime/project_model.rb` 하나를 쓰지만, `runtime/validate_*.rb`와 doctor·task 쪽 `bin/aiops` inline Ruby에는 아직 사본이 남아 있다). 판단 규칙을 바꾸면 **모든 사본**을 함께 고치고 `tests/e2e_project_state_consistency.sh`로 일치를 확인한다.
 
 ### 4.5 Lifecycle 전이 규칙 위치
 
