@@ -490,6 +490,8 @@ module AiopsGuard
       return script_reason(operands.first, shell: true) if %w[source .].include?(name) && operands.first
       return shell_command_reason(args) if SHELLS.include?(name)
 
+      # The shell expands globs before the command runs; check what they match now.
+      operands = expand_globs(operands)
       if %w[rm rmdir unlink shred mv].include?(name)
         hit = operands.find { |arg| @project.covers_history?(arg, @cwd) }
         return "#{name} 명령이 기록보관소의 #{hit} 를 지우거나 옮깁니다. #{HISTORY_HINT}" if hit
@@ -532,6 +534,19 @@ module AiopsGuard
         return script_reason(tokens.first, shell: true)
       end
       nil
+    end
+
+    GLOB_CHARS = /[*?\[]/.freeze
+
+    # Like the shell: a pattern lists the paths it matches (a leading dot only
+    # by a pattern that starts with one), or stays as written when none match.
+    def expand_globs(operands)
+      operands.flat_map do |arg|
+        next [arg] unless arg.match?(GLOB_CHARS)
+
+        matches = Dir.glob(arg, base: @cwd).sort
+        matches.empty? ? [arg] : matches
+      end
     end
 
     def change_directory(operands)
@@ -582,9 +597,12 @@ module AiopsGuard
       hit = starts.find { |arg| protection(arg) }
       return "find 가 #{label(hit)}의 #{hit} 를 변경합니다." if hit
 
-      if args.include?("-delete")
+      removing = args.include?("-delete") || args.each_cons(2).any? do |flag, command|
+        %w[-exec -execdir -ok -okdir].include?(flag) && %w[rm rmdir unlink shred mv].include?(File.basename(command))
+      end
+      if removing
         hit = starts.find { |arg| @project.covers_history?(arg, @cwd) }
-        return "find -delete 가 기록보관소가 있는 #{hit} 아래를 지울 수 있습니다. 시작 경로를 좁히세요." if hit
+        return "find 가 기록보관소가 있는 #{hit} 아래를 지우거나 옮길 수 있습니다. 시작 경로를 좁히세요." if hit
       end
 
       hit = starts.find { |arg| @project.covers_core?(arg, @cwd, follow_links: follow) }

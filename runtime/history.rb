@@ -14,6 +14,7 @@ require "fileutils"
 require "json"
 require "optparse"
 require "yaml"
+require_relative "front_matter"
 
 module History
   SCHEMA = "aiops.history.v1"
@@ -53,13 +54,7 @@ module History
   end
 
   def parse_front_matter(text)
-    match = text.match(/\A---\s*\n(.*?)\n---\s*(\n|\z)/m)
-    return nil unless match
-
-    data = YAML.safe_load(match[1], permitted_classes: [Date, Time], aliases: false)
-    data.is_a?(Hash) ? data : nil
-  rescue Psych::Exception
-    nil
+    FrontMatter.data(text)
   end
 
   def read(path)
@@ -211,6 +206,28 @@ module History
 
   # Returns [errors, notes]. Records with the v1 front matter get the full
   # rules; older records only get notes, so existing archives are not blocked.
+  # Shapes of common credentials. Lint reports the file and line, never the value.
+  SECRET_PATTERNS = {
+    "GitHub token" => /\b(gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,})/,
+    "API key (sk-)" => /\bsk-(ant-)?[A-Za-z0-9_-]{20,}/,
+    "AWS access key" => /\bAKIA[0-9A-Z]{16}\b/,
+    "Slack token" => /\bxox[abprs]-[A-Za-z0-9-]{10,}/,
+    "private key" => /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+    "password or token value" => /\b(password|passwd|secret|api[_-]?key|access[_-]?token)\b\s*[:=]\s*["']?(?![<{$*x.]{1,3})[^\s"'<>]{8,}/i
+  }.freeze
+
+  def secret_hits(root, files)
+    files.flat_map do |file|
+      read(file).each_line.with_index(1).flat_map do |line, number|
+        SECRET_PATTERNS.select { |_kind, pattern| line.match?(pattern) }.keys.map do |kind|
+          "#{file.sub("#{dir(root)}/", "")}:#{number} (#{kind})"
+        end
+      end
+    rescue ArgumentError
+      []
+    end
+  end
+
   def lint(root)
     errors = []
     notes = []
@@ -241,6 +258,9 @@ module History
       problems << "non-text files (#{odd.length}): #{odd.first(3).map { |file| file.sub("#{dir(root)}/", "") }.join(", ")}" unless odd.empty?
       size_kb = (files.map { |file| File.size(file) }.sum / 1024.0).ceil
       problems << "#{size_kb} KB is over #{limit} KB (history_record_max_kb); keep only the lines and numbers needed" if size_kb > limit
+      # A credential is a problem in any record, old or new.
+      hits = secret_hits(root, files.select { |file| TEXT_EXTENSIONS.include?(File.extname(file).downcase) })
+      errors << "#{name}: looks like a credential at #{hits.first(3).join(", ")}; remove it (and rotate it if it was real)" unless hits.empty?
 
       unless v1?(data)
         problems.each { |problem| notes << "#{name}: older record (no #{SCHEMA} front matter): #{problem}" }

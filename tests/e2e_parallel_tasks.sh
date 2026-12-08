@@ -120,6 +120,15 @@ qa_to: .ai_project/qa/${task_id}_qa-report.md
 EOF
 }
 
+# Approved Tasks of an Operator team need an Owner approval record, so the
+# fixture approves them the way the Owner does.
+approve_task() {
+  write_task "$1" scoped "$2"
+  sed -i.bak "s/^target_agent: Charlie Execution Agent$/target_agent: Charlie Project Agent/; s/^target_role: Execution Role$/target_role: Lead Role/" "$project/.ai_project/tasks/active/$1.md"
+  rm -f "$project/.ai_project/tasks/active/$1.md.bak"
+  "$aiops" task advance "$1" --target "$project" --next-agent "Charlie Execution Agent" --owner-approved >/dev/null
+}
+
 field() {
   ruby -ryaml -rdate -e 'text = File.read(Dir.glob(File.join(ARGV[0], ".ai_project/tasks/**/#{ARGV[1]}.md")).first); data = YAML.safe_load(text[/\A---\n(.*?)\n---\n/m, 1], permitted_classes: [Date, Time]); value = ARGV[2].split(".").reduce(data) { |d, k| d.is_a?(Hash) ? d[k] : nil }; puts value' "$project" "$1" "$2"
 }
@@ -127,9 +136,9 @@ field() {
 a=T-20261118-101
 b=T-20261118-102
 c=T-20261118-103
-write_task "$a" approved src/a
-write_task "$b" approved src/b
-write_task "$c" approved src/a/deep
+approve_task "$a" src/a
+approve_task "$b" src/b
+approve_task "$c" src/a/deep
 d=T-20261118-104
 
 # --- no running-Task limit: Tasks with separate paths start together in one folder ---
@@ -141,7 +150,7 @@ ruby -rjson -e 'plan = JSON.parse(File.read(ARGV[0])); abort "prepare should be 
 
 ok "accept a" "$aiops" task accept "$a" --target "$project" --dispatched-by "Charlie Project Agent"
 ok "accept b in parallel" "$aiops" task accept "$b" --target "$project" --dispatched-by "Charlie Project Agent"
-write_task "$d" approved src/d
+approve_task "$d" src/d
 ok "accept d: no running-Task limit" "$aiops" task accept "$d" --target "$project" --dispatched-by "Charlie Project Agent"
 expect_fail "overlapping allowed_paths" "allowed_paths overlap with running Task $a" \
   "$aiops" task accept "$c" --target "$project" --check

@@ -109,4 +109,25 @@ expect 0 "edit INDEX" "$(edit ".ai_project/history/INDEX.md" '| a |' '| b |')"
 expect 0 "aiops history new" "$(bash_payload "aiops history new disk-cleanup --category cleanup")"
 expect 0 "read records" "$(bash_payload "grep -r 30GB .ai_project/history")"
 
+# --- shell globs are checked against what they match ---
+expect 2 "rm a glob that matches the history folder" "$(bash_payload "rm -rf .ai_project/hist*")"
+expect 2 "rm a dot glob that matches .ai and .ai_project" "$(bash_payload "rm -rf .a*")"
+expect 2 "rm a ? glob after cd" "$(bash_payload "cd .ai_project && rm -rf h?story")"
+expect 2 "find -exec rm over history" "$(bash_payload "find .ai_project -name README.md -exec rm {} \;")"
+expect 0 "find -exec rm elsewhere" "$(bash_payload "find src -name x -exec rm {} +")"
+expect 0 "rm a glob elsewhere" "$(bash_payload "rm -rf src/*.tmp")"
+expect 0 "rm * does not match dot folders" "$(bash_payload "rm -rf *")"
+
+# --- without ruby the hook blocks instead of letting calls through ---
+set +e
+mkdir -p "$tmpdir/noruby"
+for tool in /usr/bin/*; do
+  case "$(basename "$tool")" in ruby*|irb*|erb*|gem*) ;; *) ln -s "$tool" "$tmpdir/noruby/" 2>/dev/null || true ;; esac
+done
+payload="$(bash_payload "ls")"
+printf "%s" "$payload" | (cd "$project" && PATH="/bin:$tmpdir/noruby" env -u CLAUDE_PROJECT_DIR /bin/sh "$aiops" guard pre-tool-use >/dev/null 2>"$tmpdir/guard.err")
+status=$?
+set -e
+[ "$status" -eq 2 ] || fail "guard without ruby: expected exit 2, got $status"
+
 printf '%s\n' "ok: history guard"

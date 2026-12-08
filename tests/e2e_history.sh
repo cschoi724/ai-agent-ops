@@ -100,4 +100,18 @@ grep -q "warn: Task evidence removed without a history record: T-20260108-001" "
 if grep -q "without a history record: T-20260102-001" "$tmpdir/doctor.out"; then fail "a Task named in a record is covered"; fi
 if grep -q "without a history record: T-20260108-002" "$tmpdir/doctor.out"; then fail "a Task with its report is fine"; fi
 
+# --- credentials in a record are lint errors (the value is never printed) ---
+secret_dir="$project/.ai_project/history/2026-01-20-secret-check"
+cp -R "$project/.ai_project/history/2026-01-05-disk-cleanup" "$secret_dir"
+fake_token="ghp_$(printf 'a%.0s' $(seq 1 36))"
+printf '\n## 정정\n\n- 접속: password: <비밀번호>, token=$TOKEN, api_key: ***\n' >> "$secret_dir/README.md"
+"$aiops" history index --target "$project" > /dev/null
+"$aiops" history lint --target "$project" > "$tmpdir/lint-placeholder.out" 2>&1 || { cat "$tmpdir/lint-placeholder.out" >&2; fail "placeholders are not credentials"; }
+printf -- '- 토큰: %s\n' "$fake_token" >> "$secret_dir/notes.md"
+if "$aiops" history lint --target "$project" > "$tmpdir/lint-secret.out" 2>&1; then fail "a token in a record should fail lint"; fi
+grep -q "2026-01-20-secret-check: looks like a credential at 2026-01-20-secret-check/notes.md:1 (GitHub token)" "$tmpdir/lint-secret.out" || { cat "$tmpdir/lint-secret.out" >&2; fail "lint should point at the credential"; }
+grep -q "$fake_token" "$tmpdir/lint-secret.out" && fail "lint must not print the credential"
+rm -rf "$secret_dir"
+grep -v '2026-01-20-secret-check' "$project/.ai_project/history/INDEX.md" > "$tmpdir/index" && cp "$tmpdir/index" "$project/.ai_project/history/INDEX.md"
+
 printf '%s\n' "ok: history"

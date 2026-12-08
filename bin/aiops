@@ -160,7 +160,7 @@ Examples:
   aiops task advance T-YYYYMMDD-001 --next-agent "QA Agent" --evidence .ai_project/reports/T-YYYYMMDD-001_task-report.md
   aiops task close T-YYYYMMDD-001 --check
   aiops task close T-YYYYMMDD-001 --apply --delete-remote
-  aiops task transition T-YYYYMMDD-001 --to approved --role "Direction Role"
+  aiops task transition T-YYYYMMDD-001 --to blocked --role "Lead Role" --blocker "입력 대기" --next-decision "Owner 답변"
   aiops handoff create T-YYYYMMDD-001 --from "Execution Role" --to "Verification Role" --next-action "변경 결과 검증"
   aiops status-ref
   aiops sync-status
@@ -1864,6 +1864,73 @@ task_stale_running() {
       paths = TaskWorktree.product_paths(task)
       age = updated ? "#{(today - updated).to_i} days since #{updated}" : "no updated_at"
       puts "#{task["id"]} (#{task["status"]}, #{task["team"].to_s.empty? ? "no team" : task["team"]}, #{age}) holds #{paths.empty? ? "no product paths" : paths.first(3).join(", ")}"
+    end
+  ' "$1"
+}
+
+# Task locks older than the Task's lock_timeout_minutes (default 240). A lock
+# whose session ended keeps other Agents from working on the Task until the
+# locking Agent (any new session with the same name) unlocks it.
+task_stale_locks() {
+  ruby -I"$(default_core_dir)/runtime" -rtask_worktree -rtime -e '
+    root = ARGV[0]
+    now = Time.now
+    TaskWorktree.task_files(root).each do |path|
+      task = TaskWorktree.read_front_matter(path)
+      owner = task["locked_by"].to_s.strip
+      next if owner.empty? || %w[done cancelled].include?(task["status"].to_s)
+
+      limit = task["lock_timeout_minutes"]
+      limit = 240 unless limit.is_a?(Integer) && limit.positive?
+      locked = begin
+        Time.parse(task["locked_at"].to_s) unless task["locked_at"].to_s.strip.empty?
+      rescue ArgumentError
+        nil
+      end
+      minutes = locked ? ((now - locked) / 60).floor : nil
+      next if minutes && minutes < limit
+
+      age = minutes ? "#{minutes} min since #{task["locked_at"]}" : "no locked_at"
+      puts "#{task["id"]} locked by #{owner} (#{age}, limit #{limit} min); if that session ended, run aiops task unlock #{task["id"]} --by \"#{owner}\""
+    end
+  ' "$1"
+}
+
+# Size of .ai_project against ops_dir_max_mb (operating model, default 200).
+# AI Ops records are small text; big folders there are usually build output,
+# logs, or copies that belong in a worktree or should be cleaned up.
+ops_dir_oversize() {
+  ruby -I"$(default_core_dir)/runtime" -rtask_worktree -rfind -e '
+    root = File.join(ARGV[0], ".ai_project")
+    limit = TaskWorktree.read_front_matter(File.join(root, "operating_model.md"))["ops_dir_max_mb"]
+    limit = 200 unless limit.is_a?(Numeric) && limit.positive?
+    sizes = Hash.new(0)
+    Find.find(root) do |path|
+      next unless File.file?(path) && !File.symlink?(path)
+
+      top = path.sub("#{root}/", "").split("/").first
+      sizes[File.directory?(File.join(root, top)) ? "#{top}/" : top] += File.size(path)
+    end
+    total = sizes.values.sum / 1_048_576.0
+    exit if total <= limit
+
+    biggest = sizes.sort_by { |_name, bytes| -bytes }.first(3).map { |name, bytes| "#{name} #{(bytes / 1_048_576.0).round}MB" }
+    puts ".ai_project is #{total.round}MB (limit #{limit}MB); biggest: #{biggest.join(", ")}"
+  ' "$1"
+}
+
+# Task files whose front matter cannot be read. Listings skip them, so a
+# broken Task would otherwise look like it does not exist.
+task_broken_front_matter() {
+  ruby -I"$(default_core_dir)/runtime" -rtask_worktree -rfront_matter -e '
+    root = ARGV[0]
+    TaskWorktree.task_files(root).each do |path|
+      text = File.read(path, encoding: "UTF-8")
+      # Older Tasks without front matter are read from their body fields.
+      next unless text.start_with?("---")
+
+      problem = FrontMatter.problem(text)
+      puts "#{path.sub("#{root}/", "")}: #{problem}" if problem
     end
   ' "$1"
 }
@@ -3702,6 +3769,14 @@ cmd_doctor() {
   info "target: $target"
   info "strict: $strict"
 
+  # The runtime and the guard hook run on ruby; without it the hook blocks every tool call.
+  if command -v ruby >/dev/null 2>&1; then
+    info "ok: ruby $(ruby -e 'print RUBY_VERSION' 2>/dev/null)"
+  else
+    info "missing: ruby (AI Ops runtime and the guard hook need it; agent tool calls are blocked until it is installed)"
+    failed=1
+  fi
+
   if [ -L "$ai" ]; then
     link_target="$(readlink "$ai")"
     info "ok: .ai symlink -> $link_target"
@@ -3910,6 +3985,15 @@ EOF
 $duplicate_task_ids
 EOF
       fi
+      broken_tasks="$(task_broken_front_matter "$target")"
+      if [ -n "$broken_tasks" ]; then
+        while IFS= read -r broken_line; do
+          info "warn: unreadable Task file $broken_line; listings and orchestrate skip it until it is fixed"
+          warnings=$((warnings + 1))
+        done <<EOF
+$broken_tasks
+EOF
+      fi
       stale_tasks="$(task_stale_running "$target")"
       if [ -n "$stale_tasks" ]; then
         while IFS= read -r stale_line; do
@@ -3918,6 +4002,20 @@ EOF
         done <<EOF
 $stale_tasks
 EOF
+      fi
+      stale_locks="$(task_stale_locks "$target")"
+      if [ -n "$stale_locks" ]; then
+        while IFS= read -r lock_line; do
+          info "warn: stale Task lock $lock_line"
+          warnings=$((warnings + 1))
+        done <<EOF
+$stale_locks
+EOF
+      fi
+      oversize="$(ops_dir_oversize "$target")"
+      if [ -n "$oversize" ]; then
+        info "warn: $oversize; move build output, logs, and copies out of .ai_project or clean them up after writing a history record"
+        warnings=$((warnings + 1))
       fi
       missing_history="$(task_evidence_without_history "$target")"
       if [ -n "$missing_history" ]; then
@@ -7462,7 +7560,8 @@ document.addEventListener("DOMContentLoaded", () => {
         task_counts_by_status = Hash.new(0)
         tasks.each { |task| task_counts_by_status[task["status"] || "unknown"] += 1 }
         active_tasks = tasks.select { |task| !%w[done cancelled].include?(task["status"].to_s) }
-        missing_task_metadata = tasks.select { |task| task["status"].to_s.empty? || task["workflow"].to_s.empty? || task["target_role"].to_s.empty? }
+        # Finished Tasks clear target_role on purpose; only open Tasks need one.
+        missing_task_metadata = tasks.select { |task| task["status"].to_s.empty? || task["workflow"].to_s.empty? || (task["target_role"].to_s.empty? && !%w[done cancelled archived].include?(task["status"].to_s)) }
 
         agents_raw = registry["agents"].is_a?(Array) ? registry["agents"] : []
         agents = agents_raw.map do |agent|
@@ -8953,7 +9052,8 @@ document.addEventListener("DOMContentLoaded", () => {
         task_counts_by_status = Hash.new(0)
         tasks.each { |task| task_counts_by_status[task["status"] || "unknown"] += 1 }
         active_tasks = tasks.select { |task| !%w[done cancelled].include?(task["status"].to_s) }
-        missing_task_metadata = tasks.select { |task| task["status"].to_s.empty? || task["workflow"].to_s.empty? || task["target_role"].to_s.empty? }
+        # Finished Tasks clear target_role on purpose; only open Tasks need one.
+        missing_task_metadata = tasks.select { |task| task["status"].to_s.empty? || task["workflow"].to_s.empty? || (task["target_role"].to_s.empty? && !%w[done cancelled archived].include?(task["status"].to_s)) }
         tasks_missing_status_ref = active_tasks.select { |task| task["status_ref_sha"].to_s.empty? }
 
         if tasks.empty?
@@ -8985,16 +9085,13 @@ document.addEventListener("DOMContentLoaded", () => {
           add.call("warn", "canonical_status_ref_unresolved", "canonical_status_ref unresolved; recommended for multi-worktree projects")
         end
 
-        unresolved_count = 0
-        if Dir.exist?(project_dir)
-          files_under(project_dir).each do |path|
-            next if path.include?("/tasks/archive/")
-            text = File.read(path)
-            unresolved_count += text.scan(/pending_decision|unresolved|TBD|TODO/i).length
-          end
-        end
+        # Undecided operating settings are front matter values left as
+        # pending_decision (or unresolved). Words in reports, records, and
+        # check code are not decisions, so they are not counted.
+        unresolved_fields = operating.select { |_key, value| %w[pending_decision unresolved].include?(value.to_s.strip) }.keys
+        unresolved_count = unresolved_fields.length
         if unresolved_count.positive?
-          add.call("warn", "unresolved_decisions_present", "#{unresolved_count} unresolved decision marker(s) found")
+          add.call("warn", "unresolved_decisions_present", "#{unresolved_count} operating model setting(s) still undecided: #{unresolved_fields.join(", ")}")
         else
           add.call("ok", "unresolved_decisions_absent", "no unresolved decision markers found")
         end
@@ -10433,6 +10530,14 @@ EOF
       [ -n "$task_id" ] || die "task transition requires TASK_ID"
       [ -n "$to_status" ] || die "task transition requires --to"
       [ -n "$role" ] || die "task transition requires --role"
+      # Steps of the normal flow carry gates (Owner approval, evidence,
+      # receipts, done checks) that only task accept/advance apply.
+      case "$to_status" in
+        proposed|scoped|blocked|rework_requested|cancelled) ;;
+        *)
+          die "task transition only moves a Task to proposed, scoped, blocked, rework_requested, or cancelled; use aiops task accept / aiops task advance for $to_status (Owner approval is aiops approve; a blocked Task resumes with aiops task accept)"
+          ;;
+      esac
 
       target="$(abs_path "$target")"
       task_file="$(task_find_file "$target" "$task_id")" || die "task not found: $task_id"
@@ -11849,7 +11954,14 @@ cmd_orchestrate() {
 }
 
 cmd_guard() {
-  command -v ruby >/dev/null 2>&1 || die "ruby is required for aiops guard"
+  if ! command -v ruby >/dev/null 2>&1; then
+    # A hook that cannot check a tool call must stop it, not let it through.
+    if [ "${1:-}" = "pre-tool-use" ]; then
+      printf "%s\n" "aiops guard: ruby를 찾을 수 없어 이 도구 호출을 검사하지 못해 막았습니다. ruby를 설치하거나 PATH를 확인하세요." >&2
+      exit 2
+    fi
+    die "ruby is required for aiops guard"
+  fi
   guard_runtime="$(default_core_dir)/runtime/guard.rb"
   [ -f "$guard_runtime" ] || die "guard runtime missing: $guard_runtime"
   exec ruby "$guard_runtime" "$@"
@@ -12100,14 +12212,14 @@ cmd_role() {
         case "$role" in
           "Execution Role")
             info "Execution 진행 기준:"
-            info "- 실행 가능하면 aiops task transition $task_id --target \"$target\" --to in_progress --role \"Execution Role\" --by \"$agent\""
+            info "- 실행 가능하면 aiops task accept $task_id --target \"$target\" --by \"$agent\""
             info "- 완료 전 자체 테스트/검증 결과를 task report에 남긴다."
             info "- 완료 후 aiops handoff create $task_id --target \"$target\" --from \"Execution Role\" --to \"Verification Role\" --next-action \"작업 결과 독립 검증\""
-            info "- handoff 생성 후 aiops task transition $task_id --target \"$target\" --to verification_ready --role \"Execution Role\" --by \"$agent\""
+            info "- 완료 후 aiops task advance $task_id --target \"$target\" --by \"$agent\" --evidence <task report> (handoff와 receipt를 같이 만든다)"
             ;;
           "Verification Role")
             info "Verification 진행 기준:"
-            info "- 검증 시작 시 aiops task transition $task_id --target \"$target\" --to verification_in_progress --role \"Verification Role\" --by \"$agent\""
+            info "- 검증 시작 시 aiops task accept $task_id --target \"$target\" --by \"$agent\""
             info "- PASS/PASS_WITH_RISK/FAIL/BLOCKED 중 하나로 결과를 명확히 남긴다."
             info "- 통과 시 Completion 인계를 만들고 verification_passed로 전환한다."
             info "- 실패 또는 차단 시 Lead Role로 rework_requested 또는 blocked 인계를 남긴다."
@@ -12945,6 +13057,7 @@ cmd_release_check() {
     "$core/runtime/orchestrate.rb" \
     "$core/runtime/task_worktree.rb" \
     "$core/runtime/history.rb" \
+    "$core/runtime/front_matter.rb" \
     "$core/templates/history/record.md" \
     "$core/runtime/model_catalog.json" \
     "$core/templates/reports/transition_receipt.json" \

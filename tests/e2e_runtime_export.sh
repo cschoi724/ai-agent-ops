@@ -3,6 +3,7 @@ set -eu
 
 repo_root="$(CDPATH= cd "$(dirname "$0")/.." && pwd)"
 tmpdir="$(mktemp -d /tmp/aiops-e2e-runtime-export.XXXXXX)"
+. "$repo_root/tests/lib/set_status.sh"
 trap 'rm -rf "$tmpdir"' EXIT INT TERM
 
 ln -s "$repo_root" "$tmpdir/.ai"
@@ -22,29 +23,11 @@ mkdir -p \
   --capability implementation \
   >/tmp/aiops-e2e-runtime-export-create.out
 
-"$repo_root/bin/aiops" task transition T-20260727-001 \
-  --target "$tmpdir" \
-  --to approved \
-  --role "Direction Role" \
-  --by "Direction Agent" \
-  --reason "approved for export test" \
-  >/tmp/aiops-e2e-runtime-export-approved.out
+set_status "$(ls $tmpdir/.ai_project/tasks/*/T-20260727-001.md)" approved "" "Execution Role" "" && printf 'status: approved\n' > /tmp/aiops-e2e-runtime-export-approved.out
 
-"$repo_root/bin/aiops" task transition T-20260727-001 \
-  --target "$tmpdir" \
-  --to in_progress \
-  --role "Execution Role" \
-  --by "Execution Agent" \
-  --reason "start export test" \
-  >/tmp/aiops-e2e-runtime-export-progress.out
+set_status "$(ls $tmpdir/.ai_project/tasks/*/T-20260727-001.md)" in_progress "Execution Agent" "Execution Role" "Execution Agent" && printf 'status: in_progress\n' > /tmp/aiops-e2e-runtime-export-progress.out
 
-"$repo_root/bin/aiops" task transition T-20260727-001 \
-  --target "$tmpdir" \
-  --to verification_ready \
-  --role "Execution Role" \
-  --by "Execution Agent" \
-  --reason "ready for verification" \
-  >/tmp/aiops-e2e-runtime-export-ready.out
+set_status "$(ls $tmpdir/.ai_project/tasks/*/T-20260727-001.md)" verification_ready "" "Verification Role" "" && printf 'status: verification_ready\n' > /tmp/aiops-e2e-runtime-export-ready.out
 
 "$repo_root/bin/aiops" handoff create T-20260727-001 \
   --target "$tmpdir" \

@@ -162,13 +162,14 @@ Owner Role은 사용자 본인이다. 어떤 Agent도 Owner Role을 가지거나
 Operator Role은 기존 Role을 가진 Agent에게 Owner가 추가로 부여하는 한 세션 진행 권한이다. 현재 Agent가 Operator Role을 가진 경우에만 한 세션에서 Role subagent를 호출해 워크플로를 진행할 수 있다.
 
 - 상태 전이는 실제로 일한 Role Agent 이름으로 하고 `--dispatched-by <Operator Agent>`를 붙인다.
+- 정상 단계(승인, 작업 시작, 검증, 완료)는 `aiops approve`(Owner)와 `aiops task accept` / `aiops task advance`로만 진행한다. `aiops task transition`은 `blocked`, `rework_requested`, `cancelled`, `scoped`, `proposed` 예외에만 쓴다. 막혔던 Task는 `aiops task accept`로 다시 시작한다.
 - Operator Agent는 Execution과 Verification을 직접 하지 않는다.
 - Task가 `approved`가 되기 전에는 반드시 Owner(사용자)에게 작업 범위와 일감 승인을 받는다. 승인은 Owner가 짧은 명령 `aiops approve <Task 번호 끝자리>`로 직접 한다. Owner에게 "`! aiops approve 007` 을 입력해 주세요"처럼 `aiops orchestrate plan`이 알려 주는 짧은 명령만 안내하고 기다린다. `aiops approve`와 `--owner-approved`가 붙은 명령은 Agent가 실행하지 않는다. Operator Role을 가진 Agent가 있는 팀의 Task, Operator가 직접 맡은 Task, 팀이 없는 Task는 `--dispatched-by` 없이 진행해도 이 승인이 필요하다. Task의 `team`을 바꿔 이 승인을 피하지 않는다.
 - Owner 승인은 기본적으로 해당 Task 브랜치 안의 commit까지 포함한다. push, PR, merge는 프로젝트 운영 방침을 따른다.
 - 커밋 메시지는 프로젝트 언어로 쓰고 Role, Agent 이름, Task ID 같은 AI Ops 내용은 넣지 않는다.
 - 병렬 진행: Task 수 제한은 없다. 여러 Task가 팀 작업 폴더 하나를 같이 쓰고, 진행 중인 Task끼리 `allowed_paths`가 겹치지 않아야 시작할 수 있다(lifecycle이 막는다). 같은 폴더에서 자기 Task 경로만 stage·commit·되돌리기 한다: `git add -- <경로>`, `git commit -m "..." -- <경로>`. `git add .`·`git add -A`·`git commit -a`·`git checkout .`·`git reset --hard`·`git clean`·경로 없는 `git stash`는 다른 Task의 변경을 섞거나 지우므로 쓰지 않는다(guard가 막는다). 다른 Task가 작업 중이라 빌드가 잠깐 깨지면 원인이 자기 범위 밖인지 확인하고 기다렸다 다시 확인한다. `index.lock` 오류는 잠시 뒤 다시 실행한다.
 - 기록보관소: worktree, Task 보고서·실험 폴더, 빌드 산출물을 지우거나 끝난 Task를 보관하기 **전에** `.ai_project/history/`에 기록을 남긴다. `aiops history new <주제> --category <분류> --task <Task ID> --title "<제목>" --summary "<한 줄 요약>"`으로 만들고 배경, Owner 발언(날짜와 원문 그대로), 판단과 이유, 실험 결과(명령·숫자·결론), 지운 것과 복원 방법을 텍스트로 채운 뒤 `aiops history lint`로 확인한다. 로그 원본·json·이미지는 넣지 않는다. 과거 판단이나 지워진 자료의 배경이 필요하면 `.ai_project/history/INDEX.md`를 먼저 grep한다. 지난 기록은 고치지 않고 아래에 "## 정정 (날짜)"로 덧붙인다(guard가 고치기·지우기를 막는다).
-- 프로젝트 점검(테스트) 파일은 Owner 전용 점검이다. Task가 제품 저장소 테스트를 명시적으로 요구하지 않으면 새 점검 파일은 제품 저장소가 아니라 `.ai_project/checks/`에 만들고, 진입점 `.ai_project/checks/run.sh`가 전체 점검을 돌리게 한다. 점검 코드는 점검할 폴더를 `AIOPS_WORKTREE` 환경변수(프로젝트 루트는 `AIOPS_PROJECT_ROOT`)로 받는다. 실행은 `aiops worktree checks TASK_ID --target <프로젝트 루트>`(또는 `--dir <폴더>`)로 한다. 점검 파일을 고치는 Task는 그 파일을 `allowed_paths`에 넣는다.
+- 프로젝트 점검(테스트) 파일은 Owner 전용 점검이다. Task가 제품 저장소 테스트를 명시적으로 요구하지 않으면 새 점검 파일은 제품 저장소가 아니라 `.ai_project/checks/`에 만들고, 진입점 `.ai_project/checks/run.sh`가 전체 점검을 돌리게 한다. 점검 코드는 점검할 폴더를 `AIOPS_WORKTREE` 환경변수(프로젝트 루트는 `AIOPS_PROJECT_ROOT`)로 받는다. 실행은 `aiops worktree checks TASK_ID --target <프로젝트 루트>`(또는 `--dir <폴더>`)로 한다. 점검 파일을 고치는 Task는 그 파일을 `allowed_paths`에 넣는다. Task가 `done`으로 넘어갈 때 `run.sh`가 Task 작업 폴더 대상으로 자동 실행된다(운영 모델 `done_checks`: `warn` 기본은 실패를 위험으로 기록, `block`은 완료를 막음, `off`는 실행 안 함).
 
 실제 파일 수정, 빌드, 테스트 범위는 Task의 `allowed_paths`가 결정하고, 기준 문서는 `source_of_truth`가 결정한다. 현재 작업 디렉토리와 `allowed_paths`가 다르면 작업 전에 기준 경로를 명확히 보고하고 `allowed_paths` 안에서만 작업한다.
 

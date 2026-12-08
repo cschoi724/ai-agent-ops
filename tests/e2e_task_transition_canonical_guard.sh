@@ -3,6 +3,7 @@ set -eu
 
 repo_root="$(CDPATH= cd "$(dirname "$0")/.." && pwd)"
 tmpdir="$(mktemp -d /tmp/aiops-e2e-transition-guard.XXXXXX)"
+. "$repo_root/tests/lib/set_status.sh"
 trap 'rm -rf "$tmpdir"' EXIT INT TERM
 
 remote="$tmpdir/remote.git"
@@ -101,8 +102,9 @@ perl -0pi -e 's/status: approved/status: completion_review/' "$stale/.ai_project
 
 if "$repo_root/bin/aiops" task transition T-20260805-004 \
   --target "$stale" \
-  --to done \
+  --to blocked \
   --role "Completion Role" \
+  --blocker "stale check" \
   --by "Lead Agent" \
   >/tmp/aiops-e2e-transition-guard-stale-state.out 2>&1; then
   printf '%s\n' "stale local state transition should fail" >&2
@@ -118,17 +120,12 @@ grep -q 'canonical_status: approved' /tmp/aiops-e2e-transition-guard-stale-state
   exit 1
 }
 
-"$repo_root/bin/aiops" task transition T-20260805-004 \
-  --target "$project" \
-  --to in_progress \
-  --role "Execution Role" \
-  --by "Dev Agent" \
-  >/tmp/aiops-e2e-transition-guard-progress.out
-
-grep -q 'canonical_status_ref: origin/develop' /tmp/aiops-e2e-transition-guard-progress.out || {
-  printf '%s\n' "transition did not report canonical ref" >&2
-  exit 1
-}
+# Work starts through task accept in real runs; the fixture records the
+# canonical SHA the way a started Task carries it.
+canonical_sha="$(git -C "$project" rev-parse origin/develop)"
+task_file="$project/.ai_project/tasks/active/T-20260805-004.md"
+set_status "$task_file" in_progress "Dev Agent" "Execution Role" "Dev Agent"
+perl -0pi -e "s/^status_ref_sha:.*\$/status_ref_sha: $canonical_sha/m; s/^base_sha:.*\$/base_sha: $canonical_sha/m" "$task_file"
 grep -Eq "^status_ref_sha: ['\"]?[0-9a-f]+" "$project/.ai_project/tasks/active/T-20260805-004.md" || {
   printf '%s\n' "transition did not record status_ref_sha" >&2
   exit 1
@@ -150,8 +147,9 @@ git -C "$project" fetch origin develop >/dev/null 2>&1
 
 if "$repo_root/bin/aiops" task transition T-20260805-004 \
   --target "$project" \
-  --to verification_ready \
+  --to blocked \
   --role "Execution Role" \
+  --blocker "stale check" \
   --by "Dev Agent" \
   >/tmp/aiops-e2e-transition-guard-stale-sha.out 2>&1; then
   printf '%s\n' "stale status_ref_sha transition should fail" >&2

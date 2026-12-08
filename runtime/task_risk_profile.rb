@@ -6,6 +6,7 @@ require "json"
 require "open3"
 require "optparse"
 require "yaml"
+require_relative "front_matter"
 require_relative "task_worktree"
 
 class RiskProfileError < StandardError; end
@@ -324,14 +325,9 @@ class TaskRiskProfileCommand
   end
 
   def read_front_matter(path)
-    text = File.read(path)
-    raise RiskProfileError, "YAML front matter required: #{path}" unless text.start_with?("---\n")
-    lines = text.lines
-    closing = lines[1..]&.find_index { |line| line.strip == "---" }
-    raise RiskProfileError, "YAML front matter closing marker missing: #{path}" unless closing
-    data = YAML.safe_load(lines[1...(closing + 1)].join, permitted_classes: [Date, Time, Symbol], aliases: true)
-    raise RiskProfileError, "Task front matter must be an object" unless data.is_a?(Hash)
-    data
+    FrontMatter.read(path).first
+  rescue FrontMatter::Error => e
+    raise RiskProfileError, e.message
   end
 
   def render(result)

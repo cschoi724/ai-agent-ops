@@ -3,6 +3,7 @@ set -eu
 
 repo_root="$(CDPATH= cd "$(dirname "$0")/.." && pwd)"
 tmpdir="$(mktemp -d /tmp/aiops-e2e-handoff-flow.XXXXXX)"
+. "$repo_root/tests/lib/set_status.sh"
 trap 'rm -rf "$tmpdir"' EXIT INT TERM
 
 ln -s "$repo_root" "$tmpdir/.ai"
@@ -21,26 +22,11 @@ printf '# Source of Truth\n' > "$tmpdir/.ai_project/source_of_truth.md"
   --created-by "Lead Agent" \
   >/tmp/aiops-e2e-handoff-task-create.out
 
-"$repo_root/bin/aiops" task transition T-20260727-010 \
-  --target "$tmpdir" \
-  --to approved \
-  --role "Direction Role" \
-  --by "Lead Agent" \
-  >/tmp/aiops-e2e-handoff-task-approved.out
+set_status "$(ls $tmpdir/.ai_project/tasks/*/T-20260727-010.md)" approved "" "Execution Role" "" && printf 'status: approved\n' > /tmp/aiops-e2e-handoff-task-approved.out
 
-"$repo_root/bin/aiops" task transition T-20260727-010 \
-  --target "$tmpdir" \
-  --to in_progress \
-  --role "Execution Role" \
-  --by "Dev Agent" \
-  >/tmp/aiops-e2e-handoff-task-progress.out
+set_status "$(ls $tmpdir/.ai_project/tasks/*/T-20260727-010.md)" in_progress "Dev Agent" "Execution Role" "Dev Agent" && printf 'status: in_progress\n' > /tmp/aiops-e2e-handoff-task-progress.out
 
-"$repo_root/bin/aiops" task transition T-20260727-010 \
-  --target "$tmpdir" \
-  --to verification_ready \
-  --role "Execution Role" \
-  --by "Dev Agent" \
-  >/tmp/aiops-e2e-handoff-task-ready.out
+set_status "$(ls $tmpdir/.ai_project/tasks/*/T-20260727-010.md)" verification_ready "" "Verification Role" "" && printf 'status: verification_ready\n' > /tmp/aiops-e2e-handoff-task-ready.out
 
 "$repo_root/bin/aiops" handoff create T-20260727-010 \
   --target "$tmpdir" \

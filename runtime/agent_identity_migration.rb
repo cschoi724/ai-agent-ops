@@ -13,6 +13,7 @@ require "time"
 require "tmpdir"
 require "yaml"
 
+require_relative "front_matter"
 require_relative "agent_identity"
 
 class AgentIdentityMigrationError < StandardError; end
@@ -608,15 +609,9 @@ class AgentIdentityMigration
   end
 
   def read_front_matter(path)
-    text = File.read(path)
-    raise AgentIdentityMigrationError, "YAML front matter required: #{relative(path)}" unless text.start_with?("---\n")
-    lines = text.lines
-    closing = lines[1..]&.find_index { |line| line.strip == "---" }
-    raise AgentIdentityMigrationError, "YAML front matter closing marker missing: #{relative(path)}" unless closing
-    closing += 1
-    data = YAML.safe_load(lines[1...closing].join, permitted_classes: [Date, Time, Symbol], aliases: true)
-    raise AgentIdentityMigrationError, "front matter must be an object: #{relative(path)}" unless data.is_a?(Hash)
-    [data, lines[(closing + 1)..]&.join.to_s]
+    FrontMatter.read(path, relative(path))
+  rescue FrontMatter::Error => e
+    raise AgentIdentityMigrationError, e.message
   end
 
   def serialize_front_matter(data, body)

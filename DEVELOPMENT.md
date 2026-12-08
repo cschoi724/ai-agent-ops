@@ -102,7 +102,7 @@ aiops (sh)
 
 | 파일 | 역할 | 진입 |
 |---|---|---|
-| `task_lifecycle.rb` (887) | `task accept/advance`. HAPPY_PATH, 송·수신 readiness 검사, git-common-dir flock, staged tempfile → 원자 rename → 실패 시 rollback, receipt/handoff/board projection | `class TaskLifecycle` |
+| `task_lifecycle.rb` (887) | `task accept/advance`. HAPPY_PATH, 송·수신 readiness 검사, git-common-dir flock, staged tempfile → 원자 rename → 실패 시 rollback, receipt/handoff/board projection, `done` 전이 때 프로젝트 점검(`run_project_checks`, `done_checks` warn/block/off, 시간 제한 시 프로세스 그룹 종료) | `class TaskLifecycle` |
 | `task_cleanup.rb` (768) | `task close`. 완료 Task의 worktree/branch 정리 (protected/dirty/unmerged 보호, SHA lease) | `class TaskCleanup` |
 | `task_risk_profile.rb` (358) | light/standard/strict 계산. snapshot·context·lifecycle·model_advisor가 require | `module TaskRiskProfiles` |
 | `agent_identity.rb` (447) | Registry 파싱, ID/이름/alias 해석(ambiguous→차단), 프로젝트 참조 감사 | `module AgentIdentity` |
@@ -112,6 +112,7 @@ aiops (sh)
 | `dashboard_presets.rb` (430) | dashboard preset list/show/add/run | `class DashboardPresets` |
 | `guard.rb` | `aiops guard`: 보호 hook 판정(Claude/Codex 공통 payload, fail-closed). 보호 대상은 `.ai/`, Agent Registry의 Operator Role 보유자, 공유 팀 폴더의 폴더 전체 git 명령(`git add .`, `commit -a`, `reset --hard` 등), 지난 history 기록(덧붙이기만, `append_only?`·`covers_history?`)(파일 수정 도구 결과를 `RegistryCheck`로 계산해 비교, 셸 수정은 차단, Bootstrap 생성은 허용, `allow-structure-edit`로 기한부 해제), transition receipt, `.git/hooks`·`config`·`aiops`. Owner 전용 명령(`--owner-approved`, `--no-verify`, `core.hooksPath`, `write-core-digest`, registry `--apply`) 차단, pre-commit, core 무결성(digest / git clean) | `module AiopsGuard` |
 | `orchestrate.rb` | `aiops orchestrate plan`: Operator 세션의 다음 단계·담당 subagent·명령·Owner 정지 지점 계산(읽기 전용, gate 단계는 lifecycle `--check`로 사전 확인), `orchestrate next`(팀 전체·동시 진행 한도), `aiops approve [--all]`(Owner 승인 단축) | `class OrchestrationPlan`, `TeamPlan`, `OwnerApproval` |
+| `front_matter.rb` | YAML front matter 공통 reader. `split`/`read`(오류면 `FrontMatter::Error`, 상태 변경용), `data`(깨지면 nil, 목록용), `problem`(doctor 깨진 Task 파일 경고). runtime의 front matter 읽기는 모두 여기로 모은다 | `module FrontMatter` |
 | `task_worktree.rb` | 병렬 Task(공유 팀 폴더): 수 제한 없음, 시작 시 같은 팀·폴더 진행 중 Task와 `allowed_paths` 겹침 검사(`start_problem`), 변경 경로 검사에서 이웃 Task 경로 제외(`neighbor_paths`), `aiops worktree checks`(`.ai_project/checks` 프로젝트 점검) | `module TaskWorktree` |
 | `history.rb` | `aiops history new/index/lint`: `.ai_project/history/` 기록보관소(INDEX.md 한 줄 목록, `aiops.history.v1` 기록 템플릿 `templates/history/record.md`, 크기·형식 검사, 예전 기록은 note만). doctor의 history 경고와 "보고서 없이 보관된 Task" 경고가 `mentioned_task_ids`를 쓴다 | `module History` |
 | `tool_extras.rb` | seed·doctor용 Role subagent, skill, hook 설정 설치와 상태 점검(settings 병합) | `class ToolExtras` |
@@ -143,7 +144,7 @@ project dashboard = snapshot JSON + health JSON (+ github JSON) 을 stdin으로 
 
 - 정상 경로 목적지: `TaskLifecycle::HAPPY_PATH` (하드코딩) + light profile 단축
 - 허용 여부·역할: `runtime/workflows.json` 의 `transitions[].{from,to,allowed_roles,next_role,profiles}`
-- 수동/예외 전이: `bin/aiops` `task_transition_allowed` + `task transition` (Profile 제한은 우회 불가)
+- 수동/예외 전이: `bin/aiops` `task_transition_allowed` + `task transition` (Profile 제한은 우회 불가). 목표 상태는 `proposed`, `scoped`, `blocked`, `rework_requested`, `cancelled`만 허용한다. 승인·완료 같은 게이트(Owner 승인, 근거, receipt, 완료 전 점검)는 `task_lifecycle.rb`에만 있으므로 정상 단계는 lifecycle만 쓴다. 테스트 fixture는 `tests/lib/set_status.sh`로 상태를 바로 둔다
 - 두 곳(HAPPY_PATH와 catalog)이 어긋나면 "workflow does not allow automatic transition" 으로 막힌다. 상태를 추가/변경할 때 둘 다 수정.
 
 ## 5. 개발 환경과 테스트
