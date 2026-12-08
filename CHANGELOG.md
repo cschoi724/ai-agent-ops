@@ -10,6 +10,8 @@
 
 ## Unreleased
 
+## 0.21.0 - 2026-12-08
+
 ### Added
 
 - Project checks run automatically before a Task becomes done. When `.ai_project/checks/run.sh` exists, `aiops task advance` to `done` runs it once in the Task's folder (not with `--check`) and keeps the output in `.ai_project/reports/<Task ID>/checks-<time>.log`. The operating model front matter `done_checks` decides what a failure does: `warn` (default) completes the Task and records the failure in the receipt `risks` and `project_checks`, `block` stops the transition, and `off` skips the checks. `done_checks_timeout_minutes` (default 30) ends a hanging run, with its child processes, and counts it as a failure. The default is `warn` because in a shared team folder another Task's work or a folder behind its base branch can also make checks fail.
