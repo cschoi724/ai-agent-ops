@@ -36,6 +36,7 @@
 ### Changed
 
 - One front matter reader (`runtime/front_matter.rb`) replaces ten copies in the runtime. State-changing commands still stop on a broken file with the same messages; listings skip it.
+- `aiops project snapshot`, `inspect`, `context` and `health` moved from inline Ruby in `bin/aiops` to `runtime/project_*.rb`, sharing one set of readers (`runtime/project_model.rb`). Output is unchanged; `bin/aiops` is about 1,950 lines shorter.
 
 ## 0.20.0 - 2026-11-20
 
