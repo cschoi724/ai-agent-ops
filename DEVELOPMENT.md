@@ -216,8 +216,8 @@ bin/aiops status --target "$d"
 
 ## 8. 이 머신의 설치 사본
 
-- `~/Desktop/workspace/aiops/aiops` : 런처 스크립트 → `ai-agent-ops/bin/aiops` (`AIOPS_CORE_HOME` 설정)
-- `~/Desktop/workspace/aiops/ai-agent-ops/` : v0.16.0 tarball 사본 (git 아님). **개발은 `ai-agent-ops-repo/` 에서만** 한다.
+- `aiops`는 Homebrew 설치본(`/opt/homebrew/bin/aiops` → `Cellar/ai-agent-ops/<버전>`)이다. 실제 프로젝트는 이 설치본을 쓴다.
+- 예전 tarball 사본(`~/Desktop/workspace/aiops/ai-agent-ops/`)과 런처(`~/Desktop/workspace/aiops/aiops`)는 2026-12에 지웠다. **개발은 `ai-agent-ops-repo/` 에서만** 하고, 고친 내용을 실제 프로젝트에서 확인할 때는 `sh bin/aiops ... --target <프로젝트>`로 읽기 전용 명령만 돌린다.
 
 ## 9. 현재 상태와 남은 과제 (2026-11-18 기준)
 
