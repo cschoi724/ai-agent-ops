@@ -26,7 +26,13 @@ fi
 printf '%s\n' "== e2e tests =="
 for test_script in "$repo_root"/tests/e2e_*.sh; do
   printf '%s\n' "-- $(basename "$test_script")"
-  sh "$test_script"
+  if ! sh "$test_script"; then
+    # A test can stop without a message (set -e on a silent command); run it
+    # again with a trace so CI logs show where it stopped.
+    printf '%s\n' "FAIL: $(basename "$test_script"); trace of a second run:" >&2
+    sh -x "$test_script" 2>&1 | tail -60 >&2 || true
+    exit 1
+  fi
 done
 
 printf '%s\n' "ok: all tests passed"

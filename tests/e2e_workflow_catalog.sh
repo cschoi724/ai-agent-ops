@@ -3,6 +3,7 @@ set -eu
 
 repo_root="$(CDPATH= cd "$(dirname "$0")/.." && pwd)"
 tmpdir="$(mktemp -d /tmp/aiops-e2e-workflow-catalog.XXXXXX)"
+. "$repo_root/tests/lib/set_status.sh"
 trap 'rm -rf "$tmpdir"' EXIT INT TERM
 
 "$repo_root/bin/aiops" validate workflow-catalog --core "$repo_root" >/tmp/aiops-e2e-workflow-catalog-validate.out
@@ -112,10 +113,10 @@ printf '# Source of Truth\n' > "$tmpdir/.ai_project/source_of_truth.md"
 
 "$repo_root/bin/aiops" task transition T-20260805-005 \
   --target "$tmpdir" \
-  --to approved \
+  --to cancelled \
   --role "Direction Role" \
-  --by "Direction Agent" \
-  --reason "checkpoint metadata" \
+  --by "Lead Agent" \
+  --reason "checkpoint metadata check" \
   >/tmp/aiops-e2e-workflow-catalog-transition.out
 
 grep -q 'workflow: feature' /tmp/aiops-e2e-workflow-catalog-transition.out || {

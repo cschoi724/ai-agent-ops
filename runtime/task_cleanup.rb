@@ -12,6 +12,7 @@ require "time"
 require "tmpdir"
 require "uri"
 require "yaml"
+require_relative "front_matter"
 
 class TaskCleanupError < StandardError; end
 
@@ -538,14 +539,9 @@ class TaskCleanup
   end
 
   def read_front_matter_text(text, label)
-    raise TaskCleanupError, "YAML front matter required: #{label}" unless text.start_with?("---\n")
-    lines = text.lines
-    closing = lines[1..]&.find_index { |line| line.strip == "---" }
-    raise TaskCleanupError, "YAML front matter closing marker missing: #{label}" unless closing
-    closing += 1
-    data = YAML.safe_load(lines[1...closing].join, permitted_classes: [Date, Time, Symbol], aliases: true)
-    raise TaskCleanupError, "front matter must be an object: #{label}" unless data.is_a?(Hash)
-    [data, lines[(closing + 1)..]&.join.to_s]
+    FrontMatter.split(text, label)
+  rescue FrontMatter::Error => e
+    raise TaskCleanupError, e.message
   end
 
   def read_optional_front_matter(path)

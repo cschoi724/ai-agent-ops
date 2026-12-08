@@ -18,6 +18,8 @@ require "open3"
 require "optparse"
 require "yaml"
 require_relative "task_worktree"
+require_relative "operating_model"
+require_relative "task_risk_profile"
 
 class OrchestrationError < StandardError; end
 
@@ -198,12 +200,26 @@ class OrchestrationPlan
   end
 
   def owner_approval_needed?
-    # Only the scoped -> approved transition enters approved on the automatic path.
-    return false unless @status == "scoped"
+    # scoped -> approved enters approved on the automatic path, and so does
+    # proposed -> approved under workflow_policy skip_scoped_for_simple_tasks.
+    return false unless @status == "scoped" || skip_scoped?
     return false unless owner_approval_scope?
     return true unless owner_approved?
 
     rework_count > rework_limit
+  end
+
+  # Mirrors the lifecycle engine's proposed -> approved shortcut.
+  def skip_scoped?
+    return @skip_scoped if defined?(@skip_scoped)
+    return @skip_scoped = false unless @status == "proposed"
+
+    catalog = OperatingModel.catalog(@target)
+    workflow = OperatingModel.resolve_workflow(catalog, @task["workflow"])
+    profile = TaskRiskProfiles.evaluate(task: @task, target: @target, catalog: catalog)
+    @skip_scoped = OperatingModel.skip_scoped?(@target, workflow, profile)
+  rescue StandardError
+    @skip_scoped = false
   end
 
   def precheck(argv)
@@ -257,7 +273,7 @@ class OrchestrationPlan
       "role" => role,
       "agent" => @task["target_agent"].to_s,
       "subagent" => SUBAGENTS[role],
-      "work" => WORK[@status],
+      "work" => skip_scoped? ? "단순 작업(light)이라 scoped를 건너뛰고 Owner 승인 뒤 approved로 넘긴다" : WORK[@status],
       "argv" => argv,
       "requires_owner_approval" => owner_approval_needed?
     }
@@ -518,7 +534,7 @@ class OwnerApproval
   end
 
   def pending(tasks)
-    tasks.select { |task| task["status"] == "scoped" }.map do |task|
+    tasks.select { |task| %w[proposed scoped].include?(task["status"]) }.map do |task|
       plan = plan_for(task)
       plan["next"] && plan["next"]["requires_owner_approval"] ? [task, plan] : nil
     end.compact
@@ -549,11 +565,12 @@ class OwnerApproval
     end
 
     task = matches.first
-    unless task["status"] == "scoped"
+    plan = %w[proposed scoped].include?(task["status"]) ? plan_for(task) : nil
+    unless task["status"] == "scoped" || (plan && plan["next"] && plan["next"]["requires_owner_approval"])
       raise OrchestrationError, "#{task['id']} 는 승인 단계가 아닙니다 (status: #{task['status']})"
     end
 
-    [task, plan_for(task)]
+    [task, plan]
   end
 
   # Approves every Task waiting for the Owner, one by one; stops at the first failure.

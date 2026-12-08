@@ -133,8 +133,12 @@ Delegation Record:
 - 같은 팀의 Task는 팀 작업 폴더(Task의 `worktree_path`, 없으면 프로젝트 루트) 하나를 같이 쓴다. 시작(approved → in_progress) 때 lifecycle이 같은 팀 또는 같은 폴더에서 진행 중인 Task와 경로 겹침을 검사한다. `aiops orchestrate next`의 `start_now`는 지금 같이 시작할 수 있는 Task, `waiting`은 경로가 겹쳐 기다리는 Task다.
 - 같은 폴더를 쓰므로 Agent는 자기 경로만 stage·commit·되돌리기 한다(`git add -- <경로>`, `git commit -m "..." -- <경로>`). `git add .`/`-A`/`-u`, `git commit -a`, `git checkout .`, `git restore .`, `git reset --hard`, `git clean`, 경로 없는 `git stash`는 guard가 막는다.
 - 진행 중 Task가 `stale_task_days`(운영 모델, 기본 3일) 넘게 `updated_at`이 바뀌지 않으면 `aiops doctor`가 경고한다. 잊힌 진행 중 Task는 경로를 계속 잡고 있어 다른 Task 시작을 막으므로 끝내거나 blocked·cancelled로 정리한다.
+- Task lock이 `lock_timeout_minutes`(Task 필드, 기본 240분)를 넘기면 `aiops doctor`가 경고하고 `aiops task unlock TASK --by <잠근 Agent>` 명령을 보여 준다. 세션이 끝났으면 같은 이름의 새 세션이 풀 수 있다.
+- `.ai_project`가 `ops_dir_max_mb`(운영 모델, 기본 200MB)를 넘으면 `aiops doctor`가 가장 큰 폴더와 함께 경고한다. 빌드 산출물, 로그, 복사본은 `.ai_project`에 두지 않는다.
 - 변경 경로 검사(`allowed_paths`)는 같은 폴더에서 진행 중인 다른 Task의 경로에 있는 변경을 그 Task 몫으로 보고 제외한다. 어느 진행 중 Task에도 속하지 않는 변경만 범위 밖으로 본다.
 - 프로젝트 점검: Owner만 쓰는 점검(테스트)은 제품 저장소가 아니라 `.ai_project/checks/`에 두고 `run.sh`를 진입점으로 한다. 모든 폴더가 한 벌을 같이 쓰고 다른 개발자의 테스트와 섞이지 않는다. `aiops worktree checks [TASK_ID] [--dir DIR]`가 점검할 폴더를 `AIOPS_WORKTREE`(그리고 `AIOPS_PROJECT_ROOT`, `AIOPS_CHECKS_DIR`, `AIOPS_TASK_ID`)로 넘겨 실행한다. 점검 파일을 고치는 Task는 그 경로를 `allowed_paths`에 넣는다(경로 겹침 검사 대상).
+- 완료 전 점검: `run.sh`가 있으면 Task가 `done`으로 넘어갈 때(`--check` 제외) Task 작업 폴더 대상으로 한 번 자동 실행하고 출력은 `.ai_project/reports/<Task ID>/checks-<시각>.log`에 남긴다. 운영 모델 front matter `done_checks`가 실패 처리를 정한다: `warn`(기본, 완료는 되고 receipt `risks`와 `project_checks`에 기록), `block`(완료를 막음), `off`(실행 안 함). 다른 값은 `warn`으로 실행하고 그 사실을 receipt `risks`에 남긴다. front matter가 없는 예전 운영 모델은 표(`| done_checks | block |`)에서 읽는다. `done_checks_timeout_minutes`(기본 30)를 넘기면 점검 프로세스 묶음을 끝내고 실패로 본다. 공유 팀 폴더에서는 다른 Task의 진행 중 변경이나 기준 브랜치보다 뒤처진 폴더 때문에도 실패할 수 있어 기본은 `warn`이다.
+- 점검 변경 기록: Task가 작업을 시작할 때 receipt에 점검 파일 지문(`project_checks_digest`)과 `done_checks` 값을 남긴다(approved → in_progress 때만. 막혔다 다시 시작해도 기준은 그대로라 막힌 동안 바뀐 것도 잡힌다). 완료할 때 점검 파일이 바뀌었는데 Task의 `allowed_paths`에 점검 경로가 없거나, `done_checks`가 시작 때보다 약해졌으면(block → warn/off 등) receipt `risks`에 남긴다. 공용 점검은 다른 Task가 정당하게 바꿀 수 있어 막지는 않는다. `__pycache__`, `*.pyc`, `.DS_Store`는 비교에서 뺀다.
 
 - Lock은 Role Session이 획득한다.
 - 보조 작업자는 별도 lock owner가 아니다.

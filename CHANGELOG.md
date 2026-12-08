@@ -10,6 +10,39 @@
 
 ## Unreleased
 
+### Added
+
+- Project checks run automatically before a Task becomes done. When `.ai_project/checks/run.sh` exists, `aiops task advance` to `done` runs it once in the Task's folder (not with `--check`) and keeps the output in `.ai_project/reports/<Task ID>/checks-<time>.log`. The operating model front matter `done_checks` decides what a failure does: `warn` (default) completes the Task and records the failure in the receipt `risks` and `project_checks`, `block` stops the transition, and `off` skips the checks. `done_checks_timeout_minutes` (default 30) ends a hanging run, with its child processes, and counts it as a failure. The default is `warn` because in a shared team folder another Task's work or a folder behind its base branch can also make checks fail.
+- A Task records a digest of the project check files and its `done_checks` value when it starts. At done, check files that changed while not in the Task's `allowed_paths`, a removed `run.sh`, or a lowered `done_checks` are recorded as risks the Owner sees in the receipt. They never block, because another Task may change shared checks for good reasons.
+- `aiops doctor` shows the ruby version and fails when ruby is missing. The Formula declares ruby (`uses_from_macos`), and CI also runs the tests on Ruby 3.3.
+- `aiops doctor` warns about Task locks older than the Task's `lock_timeout_minutes` (default 240) and shows the `aiops task unlock` command for the locking Agent, whose new session can release it. The field was recorded before but never checked.
+- `aiops doctor` warns when `.ai_project` is larger than `ops_dir_max_mb` (operating model, default 200) and names the biggest folders.
+- `aiops history lint` reports records that look like they contain a credential (GitHub, `sk-`, AWS, and Slack tokens, private keys, and `password=`-style values), with the file and line but never the value. This applies to older records too.
+- `aiops doctor` reports Task files whose front matter cannot be read. Listings and orchestrate skip such files, so a broken Task used to look like it did not exist.
+
+### Security
+
+- The Owner approval gate can no longer be skipped. `aiops task transition` now moves a Task only to `proposed`, `scoped`, `blocked`, `rework_requested`, or `cancelled`; approval, work, verification, and done go through `aiops approve`, `aiops task accept`, and `aiops task advance`, which apply Owner approval, evidence, receipts, and done checks. Before, `task transition --to approved` or `--to done` skipped those gates.
+- In teams with an Operator, a Task can start (approved to in_progress) only with an Owner approval receipt, so a status edited to approved in the Task file cannot start work. Receipts cannot be written by agents.
+- `aiops task accept` resumes a blocked Task (blocked to in_progress) with the same checks as starting it, including the Owner approval receipt and the `allowed_paths` overlap check. Before, teams resumed with `task transition`. Only a Task blocked after approval resumes this way: `task transition --to blocked` records `blocked_from`, and a Task blocked before approval goes back to scoped instead.
+- With `workflow_policy: skip_scoped_for_simple_tasks`, `aiops task advance` (or `aiops approve` in Operator teams) moves a light-profile Task from proposed straight to approved, as the policy describes. The approval rules for entering approved still apply.
+
+### Fixed
+
+- `aiops project dashboard --serve` closes its socket outside the signal handler, so stopping it with Ctrl+C or TERM no longer ends it with an error when a thread is waiting on the socket.
+- Transition receipts are written read-only, so an overwrite fails even outside the guard. Receipts are never rewritten.
+- `aiops status` and `project health` no longer count finished (done or cancelled) Tasks as missing metadata because they have no target Role, and "unresolved decisions" now counts operating model settings left as `pending_decision` (named in the message) instead of every TODO, TBD, or "unresolved" word in reports and records.
+- The guard hook blocks a tool call (exit 2) when ruby is missing instead of letting it through unchecked.
+- The guard checks shell globs (`*`, `?`, `[...]`) in commands such as `rm` against the paths they match now, so `rm -rf .a*` or `rm -rf .ai_project/hist*` no longer slips past the `.ai/`, receipt, and history protections.
+- `find ... -exec rm` (and `-execdir`, `-ok`, and `mv`, `unlink`, `shred`) over the history folder is blocked like `find -delete`.
+### Changed
+
+- Unknown `done_checks` values run as `warn` and are recorded as a risk instead of stopping every done. The lifecycle reads the operating model leniently (older table-style models included), so a model without front matter no longer stops Task transitions.
+- The front matter reader accepts CRLF files and spaces after the opening `---`.
+- The guard expands globs only for the commands whose operands it checks, and reads `**` as the shell does.
+- One front matter reader (`runtime/front_matter.rb`) replaces ten copies in the runtime. State-changing commands still stop on a broken file with the same messages; listings skip it.
+- `aiops project dashboard`, `snapshot`, `inspect`, `context` and `health` moved from inline Ruby in `bin/aiops` to `runtime/project_*.rb`, sharing one set of readers (`runtime/project_model.rb`). The larger `aiops validate` checks moved to `runtime/validate_*.rb`. Output is unchanged; `bin/aiops` went from about 13,600 to 7,800 lines.
+
 ## 0.20.0 - 2026-11-20
 
 ### Added

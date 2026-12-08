@@ -79,20 +79,20 @@ aiops (sh)
 - **POSIX sh에는 지역 변수가 없다.** 함수 안에서 `failed`, `adapter`, `target` 같은 흔한 이름에 값을 넣으면 호출한 쪽 값이 바뀐다. 실제로 `check_conditional_project_files`의 `failed=0`이 validate/doctor 실패를 지웠고, `seed_adapter`의 `adapter=`가 `--adapter both`를 덮어썼다. 헬퍼 함수는 고유한 변수 이름을 쓴다.
 - Ruby heredoc(`<<~X`, `%(...)`) 안에 sh 코드를 넣으면 ``가 Ruby 보간으로 바뀌고 들여쓰기가 지워진다. bin/aiops 수정은 Edit 도구나 작은따옴표 heredoc을 쓴다.
 
-### 4.2 `bin/aiops` 지도 (v0.16.0 기준 대략 줄 번호)
+### 4.2 `bin/aiops` 지도 (줄 번호는 v0.16.0 기준 대략값, project·validate 분리 뒤로는 맞지 않음)
 
 | 영역 | 함수 / 위치 |
 |---|---|
 | 도움말 | `usage_all` (4), `usage_quick` (190), `usage_machine` (255), `usage_command_help` (310), `cmd_help` (696) |
 | 공용 헬퍼 | `die`, `info`, `check_required_file/dir`, `task_field_value`, `project_field_value`, `conditional_project_file_*` (733~950) |
-| 검증 | `validate_front_matter` (950, 300줄 inline), `validate_project_relationships` (1279), `validate_project_status_requirements` (1466), `validate_project` (1661) |
+| 검증 | `validate_front_matter`, `validate_project_relationships`, `validate_project_status_requirements`, `validate_project`: sh는 순서와 실패 집계만 하고 검사는 `runtime/validate_front_matter.rb`, `validate_relationships.rb`, `validate_status_requirements.rb` |
 | Task 헬퍼 | `task_find_file`, `task_next_id`, `task_update_front_matter`, `task_transition_allowed`, `workflow_status_field` (1741~2020) |
 | 상태 공유 | `cmd_status_ref`, `cmd_sync_status`, `cmd_worktree` (2302~2490) |
 | 마이그레이션 | `cmd_migrate_verify`, `cmd_migrate` (2737~3090) |
 | Registry | `registry_agents_for_role`, `registry_resolve_identity` (3235~3344) |
 | seed / doctor | `cmd_seed` (3432), `cmd_doctor` (3536) |
-| **project** | `cmd_project` (3733~8942, 5,200줄): `dashboard` (3739, 렌더러 inline 약 2,900줄 @4079), `snapshot` (6985, 약 700줄), `inspect` (7713), `context` (8033), `health` (8413) |
-| validate | `cmd_validate` (8942): schema별 validator 다수 |
+| **project** | `cmd_project`: 옵션 읽기와 검사만 sh에 있다. 계산·출력은 `runtime/project_dashboard.rb`(snapshot·health JSON을 stdin으로 받아 렌더링), `project_snapshot.rb`, `project_inspect.rb`, `project_context.rb`, `project_health.rb` |
+| validate | `cmd_validate`: schema별 validator 다수. 큰 검사는 `runtime/validate_policy_rules.rb`, `validate_workflow_catalog.rb`, `validate_schema.rb`(JSON schema 공통), `validate_identity_audit.rb` |
 | task | `cmd_task` (9849): create/status/profile → risk_profile.rb, accept/advance → task_lifecycle.rb, close → task_cleanup.rb, transition/lock/unlock 은 sh |
 | 기타 | `cmd_action` (10516), `cmd_handoff` (10965), `cmd_session_guide` (11265), `cmd_policy` (11388), `cmd_agent` (11580), `cmd_model` (11611), `cmd_role` (11632), `cmd_knowledge` (11912), `cmd_ci` (12140), `cmd_export` (12226), `cmd_version/update` (12428), `cmd_release_check` (12539), `cmd_bootstrap_guide` (12871), `cmd_user_dashboard_view` (13006), `main` (13102) |
 
@@ -102,7 +102,7 @@ aiops (sh)
 
 | 파일 | 역할 | 진입 |
 |---|---|---|
-| `task_lifecycle.rb` (887) | `task accept/advance`. HAPPY_PATH, 송·수신 readiness 검사, git-common-dir flock, staged tempfile → 원자 rename → 실패 시 rollback, receipt/handoff/board projection | `class TaskLifecycle` |
+| `task_lifecycle.rb` (887) | `task accept/advance`. HAPPY_PATH, 송·수신 readiness 검사, git-common-dir flock, staged tempfile → 원자 rename → 실패 시 rollback, receipt/handoff/board projection, `done` 전이 때 프로젝트 점검(`run_project_checks`, `done_checks` warn/block/off, 시간 제한 시 프로세스 그룹 종료) | `class TaskLifecycle` |
 | `task_cleanup.rb` (768) | `task close`. 완료 Task의 worktree/branch 정리 (protected/dirty/unmerged 보호, SHA lease) | `class TaskCleanup` |
 | `task_risk_profile.rb` (358) | light/standard/strict 계산. snapshot·context·lifecycle·model_advisor가 require | `module TaskRiskProfiles` |
 | `agent_identity.rb` (447) | Registry 파싱, ID/이름/alias 해석(ambiguous→차단), 프로젝트 참조 감사 | `module AgentIdentity` |
@@ -112,6 +112,12 @@ aiops (sh)
 | `dashboard_presets.rb` (430) | dashboard preset list/show/add/run | `class DashboardPresets` |
 | `guard.rb` | `aiops guard`: 보호 hook 판정(Claude/Codex 공통 payload, fail-closed). 보호 대상은 `.ai/`, Agent Registry의 Operator Role 보유자, 공유 팀 폴더의 폴더 전체 git 명령(`git add .`, `commit -a`, `reset --hard` 등), 지난 history 기록(덧붙이기만, `append_only?`·`covers_history?`)(파일 수정 도구 결과를 `RegistryCheck`로 계산해 비교, 셸 수정은 차단, Bootstrap 생성은 허용, `allow-structure-edit`로 기한부 해제), transition receipt, `.git/hooks`·`config`·`aiops`. Owner 전용 명령(`--owner-approved`, `--no-verify`, `core.hooksPath`, `write-core-digest`, registry `--apply`) 차단, pre-commit, core 무결성(digest / git clean) | `module AiopsGuard` |
 | `orchestrate.rb` | `aiops orchestrate plan`: Operator 세션의 다음 단계·담당 subagent·명령·Owner 정지 지점 계산(읽기 전용, gate 단계는 lifecycle `--check`로 사전 확인), `orchestrate next`(팀 전체·동시 진행 한도), `aiops approve [--all]`(Owner 승인 단축) | `class OrchestrationPlan`, `TeamPlan`, `OwnerApproval` |
+| `operating_model.rb` | lifecycle·orchestrate가 쓰는 운영 모델 설정 reader(관대함: front matter가 없으면 표·`key: value` 줄에서 읽고, 깨지면 미설정), workflow catalog 로딩·상속 해석, `skip_scoped_for_simple_tasks` 지름길 판정(light Profile + proposed→approved 전이) | `module OperatingModel` |
+| `project_model.rb` | project 명령 공통 reader(`front_matter`→`FrontMatter`, `value_from`, `legacy_field`, `table_value`, `git`, `files_under` 등). 각 스크립트가 최상위에서 `include ProjectModel` 한다. 규칙이 다른 곳만 그 스크립트에 같은 이름 메서드를 다시 정의한다 | `module ProjectModel` |
+| `validate_*.rb` | `aiops validate` 검사 스크립트 7개(front matter, 관계, 상태 요구사항, policy rules, workflow catalog, JSON schema, identity audit). 예전 inline Ruby를 그대로 옮겼고 위치 인자를 받는다. front matter 헬퍼는 아직 각자 갖고 있다(검사 규칙이 project 명령과 달라 합치지 않음) | 스크립트(클래스 없음) |
+| `project_dashboard.rb` | `aiops project dashboard` 렌더러(terminal / tree / mermaid / html / json). 위치 인자 17개와 stdin(snapshot JSON, health JSON, github JSON을 구분선으로 이은 것)을 받는다. html 탐색기 JS는 `%q@ ... @` 문자열 안에 있어 들여쓰기가 그대로 출력된다 | 스크립트(클래스 없음) |
+| `project_snapshot.rb` / `project_inspect.rb` / `project_context.rb` / `project_health.rb` | `aiops project snapshot/inspect/context/health` 계산·출력. `bin/aiops`가 옵션을 읽고 위치 인자로 넘긴다(예전 inline Ruby를 그대로 옮김) | 스크립트(클래스 없음) |
+| `front_matter.rb` | YAML front matter 공통 reader. `split`/`read`(오류면 `FrontMatter::Error`, 상태 변경용), `data`(깨지면 nil, 목록용), `problem`(doctor 깨진 Task 파일 경고). runtime의 front matter 읽기는 모두 여기로 모은다 | `module FrontMatter` |
 | `task_worktree.rb` | 병렬 Task(공유 팀 폴더): 수 제한 없음, 시작 시 같은 팀·폴더 진행 중 Task와 `allowed_paths` 겹침 검사(`start_problem`), 변경 경로 검사에서 이웃 Task 경로 제외(`neighbor_paths`), `aiops worktree checks`(`.ai_project/checks` 프로젝트 점검) | `module TaskWorktree` |
 | `history.rb` | `aiops history new/index/lint`: `.ai_project/history/` 기록보관소(INDEX.md 한 줄 목록, `aiops.history.v1` 기록 템플릿 `templates/history/record.md`, 크기·형식 검사, 예전 기록은 note만). doctor의 history 경고와 "보고서 없이 보관된 Task" 경고가 `mentioned_task_ids`를 쓴다 | `module History` |
 | `tool_extras.rb` | seed·doctor용 Role subagent, skill, hook 설정 설치와 상태 점검(settings 병합) | `class ToolExtras` |
@@ -137,13 +143,13 @@ project dashboard = snapshot JSON + health JSON (+ github JSON) 을 stdin으로 
   → terminal / tree / mermaid / html / json(aiops.project_dashboard.v1), --serve
 ```
 
-**주의**: snapshot / health / inspect / validate / doctor 는 같은 `.ai_project`를 **각자 따로 파싱**한다. `front_matter`, `legacy_field`, `table_value`, `scalar_string` 같은 헬퍼가 `bin/aiops` 안에 여러 벌 복제돼 있다(`front_matter` 9벌). 판단 규칙을 바꾸면 **모든 사본**을 함께 고치고 `tests/e2e_project_state_consistency.sh`로 일치를 확인한다.
+**주의**: snapshot / health / inspect / validate / doctor 는 같은 `.ai_project`를 **각자 따로 파싱**한다. `front_matter`, `legacy_field`, `table_value`, `scalar_string` 같은 헬퍼가 `bin/aiops` 안에 여러 벌 복제돼 있다(snapshot / inspect / context / health 는 `runtime/project_model.rb` 하나를 쓰지만, `runtime/validate_*.rb`와 doctor·task 쪽 `bin/aiops` inline Ruby에는 아직 사본이 남아 있다). 판단 규칙을 바꾸면 **모든 사본**을 함께 고치고 `tests/e2e_project_state_consistency.sh`로 일치를 확인한다.
 
 ### 4.5 Lifecycle 전이 규칙 위치
 
 - 정상 경로 목적지: `TaskLifecycle::HAPPY_PATH` (하드코딩) + light profile 단축
 - 허용 여부·역할: `runtime/workflows.json` 의 `transitions[].{from,to,allowed_roles,next_role,profiles}`
-- 수동/예외 전이: `bin/aiops` `task_transition_allowed` + `task transition` (Profile 제한은 우회 불가)
+- 수동/예외 전이: `bin/aiops` `task_transition_allowed` + `task transition` (Profile 제한은 우회 불가). 목표 상태는 `proposed`, `scoped`, `blocked`, `rework_requested`, `cancelled`만 허용한다. 승인·완료 같은 게이트(Owner 승인, 근거, receipt, 완료 전 점검)는 `task_lifecycle.rb`에만 있으므로 정상 단계는 lifecycle만 쓴다. 테스트 fixture는 `tests/lib/set_status.sh`로 상태를 바로 둔다
 - 두 곳(HAPPY_PATH와 catalog)이 어긋나면 "workflow does not allow automatic transition" 으로 막힌다. 상태를 추가/변경할 때 둘 다 수정.
 
 ## 5. 개발 환경과 테스트
@@ -211,8 +217,8 @@ bin/aiops status --target "$d"
 
 ## 8. 이 머신의 설치 사본
 
-- `~/Desktop/workspace/aiops/aiops` : 런처 스크립트 → `ai-agent-ops/bin/aiops` (`AIOPS_CORE_HOME` 설정)
-- `~/Desktop/workspace/aiops/ai-agent-ops/` : v0.16.0 tarball 사본 (git 아님). **개발은 `ai-agent-ops-repo/` 에서만** 한다.
+- `aiops`는 Homebrew 설치본(`/opt/homebrew/bin/aiops` → `Cellar/ai-agent-ops/<버전>`)이다. 실제 프로젝트는 이 설치본을 쓴다.
+- 예전 tarball 사본(`~/Desktop/workspace/aiops/ai-agent-ops/`)과 런처(`~/Desktop/workspace/aiops/aiops`)는 2026-12에 지웠다. **개발은 `ai-agent-ops-repo/` 에서만** 하고, 고친 내용을 실제 프로젝트에서 확인할 때는 `sh bin/aiops ... --target <프로젝트>`로 읽기 전용 명령만 돌린다.
 
 ## 9. 현재 상태와 남은 과제 (2026-11-18 기준)
 

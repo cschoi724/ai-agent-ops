@@ -63,7 +63,7 @@ Wiki와 운영 문서는 필요한 곳에서 history 기록으로 링크만 건�
 - 텍스트만 넣는다: `md`, `txt`, `patch`, `diff`, `csv`, `tsv`.
 - 로그 원본, json 덤프, 이미지, 압축 파일, 빌드 산출물은 넣지 않는다. 필요한 줄과 숫자만 옮긴다.
 - 기록 하나는 기본 1024 KB를 넘기지 않는다. 운영 모델 front matter `history_record_max_kb`로 바꿀 수 있다.
-- 비밀번호, 토큰, 개인정보, 고객 데이터는 넣지 않는다.
+- 비밀번호, 토큰, 개인정보, 고객 데이터는 넣지 않는다. `aiops history lint`가 흔한 토큰 모양(GitHub, `sk-`, AWS, Slack, 개인 키, `password=` 값)을 찾으면 파일과 줄을 알려 주는 오류를 낸다(값은 출력하지 않는다). 예전 기록도 검사한다.
 
 ## 7. 검사
 
@@ -85,6 +85,6 @@ Agent 세션에서는 guard가 지난 기록을 지킨다.
 |---|---|
 | 오늘 만든 기록, `(작성 전)`이 남은 초안 | 자유롭게 고치기, 지우기 |
 | 지난 기록 파일 | 덧붙이기만(기존 줄을 모두 그대로 두는 Edit·Write·apply_patch, `>>`, `tee -a`). 고치기, 덮어쓰기, `sed -i`, 지우기, 옮기기는 막는다 |
-| 지난 기록 폴더, `history/` 폴더, 그 위 폴더 | `rm`, `mv`, `git rm`, `find -delete`, apply_patch Delete를 막는다 |
+| 지난 기록 폴더, `history/` 폴더, 그 위 폴더 | `rm`, `mv`, `git rm`, `find -delete`, `find -exec rm`, apply_patch Delete를 막는다. `*`, `?` 같은 셸 패턴은 지금 맞는 경로로 바꿔 검사한다 |
 | 지난 기록 폴더 안의 새 파일, 새 기록 | 만들 수 있다 |
 | `INDEX.md` | 고칠 수 있다(분류·요약 정리). `aiops history lint`가 목록을 검사한다 |

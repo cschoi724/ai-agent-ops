@@ -69,7 +69,7 @@ Need
 - canonical status가 허용 범위 안에서 최신이다.
 - 다음 행동이 한 문장으로 명확하다.
 
-둘 중 하나라도 준비되지 않으면 상태만 먼저 바꾸지 않는다. `aiops task accept TASK_ID --check`는 현재 담당자의 작업 시작 준비를, `aiops task advance TASK_ID --check`는 다음 Role로의 인계 준비를 파일 변경 없이 계산한다. 점검을 통과한 뒤 `--check`를 제외하면 Task, lock, receipt, 필요한 handoff와 board projection을 rollback 가능한 하나의 bundle로 적용한다. 기존 `aiops task transition`은 blocked, rework, cancelled 같은 예외를 명시적으로 처리하는 낮은 수준의 전이 명령으로 유지하지만 workflow의 Profile 제한을 우회할 수 없다.
+둘 중 하나라도 준비되지 않으면 상태만 먼저 바꾸지 않는다. `aiops task accept TASK_ID --check`는 현재 담당자의 작업 시작 준비를, `aiops task advance TASK_ID --check`는 다음 Role로의 인계 준비를 파일 변경 없이 계산한다. 점검을 통과한 뒤 `--check`를 제외하면 Task, lock, receipt, 필요한 handoff와 board projection을 rollback 가능한 하나의 bundle로 적용한다. 기존 `aiops task transition`은 blocked, rework, cancelled 같은 예외를 명시적으로 처리하는 낮은 수준의 전이 명령이다. `proposed`, `scoped`, `blocked`, `rework_requested`, `cancelled`로만 옮길 수 있고 workflow의 Profile 제한을 우회할 수 없다. approved 이후 정상 단계는 `aiops approve`(Owner)와 `task accept` / `task advance`로만 진행한다. Operator가 있는 팀의 Task는 작업을 시작하거나 다시 시작할 때(approved 또는 blocked → in_progress) Owner 승인 receipt가 있어야 한다. 막혔던 Task는 `aiops task accept`로 다시 시작한다. 승인 뒤(approved 이후)에 막힌 Task만 다시 시작할 수 있고, 승인 전에 막힌 Task는 Lead Role이 `scoped`로 되돌려 다시 승인받는다. `task transition --to blocked`가 막히기 전 상태를 `blocked_from`에 남긴다. `workflow_policy: skip_scoped_for_simple_tasks`이면 light Profile Task는 `task advance`(Operator 팀은 `aiops approve`)로 proposed에서 바로 approved로 간다.
 
 기본 정상 흐름에서 명령 경계는 다음과 같다.
 

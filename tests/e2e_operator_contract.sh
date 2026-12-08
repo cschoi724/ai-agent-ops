@@ -183,6 +183,33 @@ expect_fail "operator receiving execution" "cannot receive Execution Role work" 
 expect_fail "owner flag on wrong transition" "only applies to transitions into approved" \
   "$aiops" task accept "$task2" --target "$project" --owner-approved --check
 
+# --- the Owner gate cannot be skipped ---
+# A status edited to approved by hand has no Owner approval record, so work cannot start.
+task4="T-20261117-004"
+write_task "$task4" approved "Dev Agent" "Execution Role"
+expect_fail "hand-edited approved Task starting" "has no Owner approval record" \
+  "$aiops" task accept "$task4" --target "$project" --dispatched-by "Lead Agent" --check
+# The low-level transition command does not enter the gated statuses.
+task5="T-20261117-005"
+write_task "$task5" scoped "Lead Agent" "Lead Role"
+expect_fail "transition into approved" "task transition only moves a Task to" \
+  "$aiops" task transition "$task5" --target "$project" --to approved --role "Direction Role" --by "Lead Agent"
+grep -q '^status: scoped$' "$project/.ai_project/tasks/active/$task5.md" || fail "refused transition changed the Task"
+expect_fail "transition into done" "task transition only moves a Task to" \
+  "$aiops" task transition "$task4" --target "$project" --to done --role "Completion Role" --by "Lead Agent"
+# The exception statuses still work.
+"$aiops" task transition "$task5" --target "$project" --to blocked --role "Lead Role" --by "Lead Agent" --blocker "waiting for input" --next-decision "Owner input" >/dev/null || fail "transition into blocked should work"
+
+# A blocked Task resumes through task accept, which keeps the Owner gate.
+"$aiops" task transition "$task" --target "$project" --to blocked --role "Execution Role" --by "Dev Agent" \
+  --blocker "waiting for data" --next-decision "Owner input" >/dev/null || fail "block a running Task"
+"$aiops" task accept "$task" --target "$project" --by "Dev Agent" --role "Execution Role" --dispatched-by "Lead Agent" >/dev/null || fail "approved Task should resume from blocked"
+grep -q '^status: in_progress$' "$task_file" || fail "resume should return to in_progress"
+"$aiops" task transition "$task4" --target "$project" --to blocked --role "Execution Role" --by "Dev Agent" \
+  --blocker "x" --next-decision "y" >/dev/null || fail "block the unapproved Task"
+expect_fail "unapproved Task resuming" "has no Owner approval record" \
+  "$aiops" task accept "$task4" --target "$project" --by "Dev Agent" --role "Execution Role" --dispatched-by "Lead Agent" --check
+
 # --- terminal output explains dispatch ---
 "$aiops" task advance "$task3" --target "$project" --dispatched-by "Lead Agent" --next-agent "Dev Agent" --owner-approved --check > "$tmpdir/terminal.out"
 grep -q '진행 지시: Lead Agent / Operator Role' "$tmpdir/terminal.out" || fail "terminal output missing dispatch line"

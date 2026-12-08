@@ -11,6 +11,8 @@ require "pathname"
 require "tempfile"
 require "tmpdir"
 require "yaml"
+require_relative "front_matter"
+require_relative "operating_model"
 require_relative "agent_identity"
 require_relative "guard"
 require_relative "task_risk_profile"
@@ -27,10 +29,15 @@ class TaskLifecycle
     "verification_in_progress" => "verification_passed",
     "verification_passed" => "completion_review",
     "completion_review" => "done",
-    "rework_requested" => "scoped"
+    "rework_requested" => "scoped",
+    # Resuming a blocked Task: its Execution Agent picks the work up again.
+    "blocked" => "in_progress"
   }.freeze
 
-  ACCEPT_FROM = %w[approved verification_ready verification_passed].freeze
+  ACCEPT_FROM = %w[approved blocked verification_ready verification_passed].freeze
+  # Statuses a Task reaches only after approval; a blocked Task resumes only
+  # when it was blocked from one of them.
+  STARTED_STATUSES = %w[approved in_progress verification_ready verification_in_progress verification_passed completion_review].freeze
   ROLE_CAPABILITY = {
     "Direction Role" => /direction|priority|approval|scope/,
     "Lead Role" => /planning|scope|dependency|coordination|lead/,
@@ -176,12 +183,7 @@ class TaskLifecycle
       raise LifecycleError, "agent registry identity token is not unique: #{collisions.join(', ')}"
     end
 
-    catalog_path = if File.file?(File.join(@target, ".ai", "runtime", "workflows.json"))
-                     File.join(@target, ".ai", "runtime", "workflows.json")
-                   else
-                     File.join(__dir__, "workflows.json")
-                   end
-    @catalog = JSON.parse(File.read(catalog_path))
+    @catalog = OperatingModel.catalog(@target)
     @workflow = resolve_workflow(@task["workflow"])
     raise LifecycleError, "workflow not found: #{@task['workflow']}" if @workflow.empty?
     @risk_profile = TaskRiskProfiles.evaluate(task: @task, target: @target, catalog: @catalog)
@@ -191,32 +193,21 @@ class TaskLifecycle
   end
 
   def read_front_matter(path)
-    text = File.read(path)
-    raise LifecycleError, "YAML front matter required: #{relative(path)}" unless text.start_with?("---\n")
-    lines = text.lines
-    closing = lines[1..]&.find_index { |line| line.strip == "---" }
-    raise LifecycleError, "YAML front matter closing marker missing: #{relative(path)}" unless closing
-    closing += 1
-    data = YAML.safe_load(lines[1...closing].join, permitted_classes: [Date, Time, Symbol], aliases: true)
-    raise LifecycleError, "front matter must be an object: #{relative(path)}" unless data.is_a?(Hash)
-    [data, lines[(closing + 1)..]&.join.to_s]
+    FrontMatter.read(path, relative(path))
+  rescue FrontMatter::Error => e
+    raise LifecycleError, e.message
   end
 
-  def resolve_workflow(workflow_id, seen = [])
-    return {} if workflow_id.nil? || seen.include?(workflow_id)
-    workflows = @catalog.fetch("workflows", {})
-    entry = workflows[workflow_id] || workflows[@catalog["default_workflow"]] || {}
-    return entry unless entry["inherits"]
-    parent = resolve_workflow(entry["inherits"], seen + [workflow_id])
-    parent.merge(entry) do |key, parent_value, child_value|
-      key == "statuses" ? parent_value.merge(child_value || {}) : (child_value.nil? ? parent_value : child_value)
-    end
+  def resolve_workflow(workflow_id)
+    OperatingModel.resolve_workflow(@catalog, workflow_id)
   end
 
   def resolve_transition
     @from = @task["status"].to_s
     @to = if @command == "advance" && @from == "in_progress" && @risk_profile["selected_profile"] == "light"
             "completion_review"
+          elsif @command == "advance" && @from == "proposed" && OperatingModel.skip_scoped?(@target, @workflow, @risk_profile)
+            "approved"
           else
             HAPPY_PATH[@from]
           end
@@ -227,6 +218,9 @@ class TaskLifecycle
     end
     if @command == "advance" && ACCEPT_FROM.include?(@from)
       raise LifecycleError, "task #{@task_id} is waiting for its assigned owner; use task accept"
+    end
+    if @from == "blocked" && !resumable_after_block?
+      raise LifecycleError, "#{@task_id} was blocked before it was approved, so task accept cannot start it; move it to scoped as Lead Role (aiops task transition #{@task_id} --to scoped) and approve it again"
     end
 
     transitions = Array(@workflow["transitions"])
@@ -383,6 +377,7 @@ class TaskLifecycle
     validate_canonical
     collect_evidence
     validate_required_result
+    run_project_checks
     check("sender", true, "#{@actor_name} / #{@actor_role} is ready")
     next_label = @next_role ? "#{@next_agent_name} / #{@next_role}" : "terminal"
     check("receiver", true, "#{next_label} is ready")
@@ -428,6 +423,16 @@ class TaskLifecycle
     rescue JSON::ParserError, SystemCallError
       nil
     end.compact
+  end
+
+  # blocked_from is written by task transition --to blocked. Tasks blocked
+  # before that field existed resume when a receipt shows they were approved
+  # or started.
+  def resumable_after_block?
+    from = @task["blocked_from"].to_s.strip
+    return STARTED_STATUSES.include?(from) unless from.empty?
+
+    task_receipts.any? { |receipt| %w[approved in_progress].include?(receipt.dig("transition", "to")) }
   end
 
   def owner_approval_receipts
@@ -486,6 +491,13 @@ class TaskLifecycle
     end
     if @options[:owner_approved] && @to != "approved"
       raise LifecycleError, "--owner-approved only applies to transitions into approved"
+    end
+    # Starting work re-checks the approval itself: the Task file is editable,
+    # but transition receipts are not, so a status edited to approved by hand
+    # (or set by an older command) cannot start without the Owner.
+    if %w[approved blocked].include?(@from) && @to == "in_progress" && owner_approval_scope? && owner_approval_receipts.empty?
+      steps = @from == "blocked" ? "move it to scoped as Lead Role (aiops task transition #{@task_id} --to scoped)" : "move it back (aiops task transition #{@task_id} --to blocked, then --to scoped as Lead Role)"
+      raise LifecycleError, "#{@task_id} has no Owner approval record, so it cannot start; #{steps} and let the Owner (user) run aiops approve"
     end
     check("owner_approval", true, @options[:owner_approved] ? "Owner approved the Task" : "Owner approval not required for this transition")
   end
@@ -557,7 +569,7 @@ class TaskLifecycle
   # Parallel Tasks share a team folder: a starting Task's allowed_paths must
   # not overlap with running Tasks of the same team or folder.
   def validate_parallel
-    if @from == "approved" && @to == "in_progress"
+    if %w[approved blocked].include?(@from) && @to == "in_progress"
       problem = TaskWorktree.start_problem(@target, @task)
       raise LifecycleError, problem if problem
     end
@@ -574,10 +586,8 @@ class TaskLifecycle
   end
 
   def validate_canonical
-    model_path = File.join(@target, ".ai_project", "operating_model.md")
-    return check("canonical", true, "canonical status ref is not configured") unless File.file?(model_path)
-    model, = read_front_matter(model_path)
-    ref = model["canonical_status_ref"].to_s
+    ref = OperatingModel.value(@target, "canonical_status_ref").to_s.strip
+    ref = "" if %w[null none unresolved pending pending_decision].include?(ref) || ref.start_with?("{{")
     return check("canonical", true, "canonical status ref is not configured") if ref.empty?
 
     sha, error, status = Open3.capture3("git", "-C", @target, "rev-parse", "#{ref}^{commit}")
@@ -649,6 +659,145 @@ class TaskLifecycle
     end
   end
 
+  # Project checks (.ai_project/checks/run.sh) run once before a Task becomes
+  # done, in the Task's folder. The operating model front matter decides what
+  # a failure does: done_checks: warn (default; recorded as a risk), block
+  # (the transition stops), or off. done_checks_timeout_minutes caps the run.
+  DONE_CHECK_MODES = %w[warn block off].freeze
+  DEFAULT_DONE_CHECK_TIMEOUT_MINUTES = 30
+  CHECK_LOG_TAIL_LINES = 40
+
+  # Returns [mode, minutes, problem]. An unknown mode runs as warn and the
+  # problem is recorded as a risk, so a typo never stops every done.
+  def done_check_settings
+    value = OperatingModel.value(@target, "done_checks")
+    # YAML 1.1 reads a bare `off` as false.
+    mode = value == false ? "off" : (value.nil? ? "warn" : value.to_s.strip.downcase)
+    problem = nil
+    unless DONE_CHECK_MODES.include?(mode)
+      problem = "operating model done_checks #{mode.inspect} is not one of #{DONE_CHECK_MODES.join(', ')}; ran as warn"
+      mode = "warn"
+    end
+
+    minutes = OperatingModel.value(@target, "done_checks_timeout_minutes")
+    minutes = Integer(minutes, exception: false) if minutes.is_a?(String)
+    minutes = DEFAULT_DONE_CHECK_TIMEOUT_MINUTES unless minutes.is_a?(Numeric) && minutes.positive?
+    [mode, minutes, problem]
+  end
+
+  def run_project_checks
+    return unless @to == "done"
+
+    mode, minutes, problem = done_check_settings
+    @options[:risks] << problem if problem
+    # Compared before anything else, so removing run.sh is reported too.
+    note_check_changes(mode)
+    script = File.join(@target, TaskWorktree::CHECKS_DIR, "run.sh")
+    return check("project_checks", true, "#{TaskWorktree::CHECKS_DIR}/run.sh is not set up") unless File.file?(script)
+
+    return check("project_checks", true, "done_checks: off") if mode == "off"
+    return check("project_checks", true, "runs when the transition is applied (done_checks: #{mode})") if @options[:check]
+
+    dir = TaskWorktree.folder(@target, @task)
+    raise LifecycleError, "Task folder for project checks not found: #{dir}" unless File.directory?(dir)
+
+    stamp = Time.now.utc.strftime("%Y%m%dT%H%M%S")
+    log_relative = ".ai_project/reports/#{@task_id}/checks-#{stamp}.log"
+    log_path = File.join(@target, log_relative)
+    FileUtils.mkdir_p(File.dirname(log_path))
+    status = run_checks_script(script, dir, log_path, minutes * 60)
+    @project_checks = { "mode" => mode, "result" => status, "log" => log_relative, "folder" => dir }
+    return check("project_checks", true, "project checks passed (#{log_relative})") if status == "passed"
+
+    reason = status == "timed_out" ? "timed out after #{minutes} min" : "failed"
+    tail = File.readlines(log_path).last(CHECK_LOG_TAIL_LINES).join rescue ""
+    $stderr.puts "project checks #{reason} in #{dir}; last lines of #{log_relative}:", tail
+    if mode == "block"
+      raise LifecycleError, "project checks #{reason} (done_checks: block); fix them and retry, see #{log_relative}"
+    end
+
+    @options[:risks] << "project checks #{reason}: #{log_relative} (another Task's work or a folder behind its base can also cause this)"
+    check("project_checks", true, "project checks #{reason}; recorded as a risk (done_checks: warn)")
+  end
+
+  # What a started Task records so done can tell whether its checks moved.
+  CHECK_MODE_RANK = { "off" => 0, "warn" => 1, "block" => 2 }.freeze
+  CHECK_FILE_SKIP = %r{(\A|/)(__pycache__|\.DS_Store|\.pytest_cache)(/|\z)|\.pyc\z}.freeze
+
+  # One digest over the check files (path and content), or nil without checks.
+  def project_checks_digest
+    dir = File.join(@target, TaskWorktree::CHECKS_DIR)
+    return nil unless File.directory?(dir)
+
+    files = Dir.glob("**/*", File::FNM_DOTMATCH, base: dir).sort.select do |path|
+      File.file?(File.join(dir, path)) && !path.match?(CHECK_FILE_SKIP)
+    end
+    lines = files.map { |path| "#{path}\0#{Digest::SHA256.file(File.join(dir, path)).hexdigest}\n" }
+    Digest::SHA256.hexdigest(lines.join)
+  end
+
+  def owns_project_checks?
+    Array(@task["allowed_paths"]).map { |path| path.to_s.strip.sub(%r{\A\./}, "").sub(%r{/+\z}, "") }.any? do |path|
+      path == "." || path == TaskWorktree::CHECKS_DIR || path.start_with?("#{TaskWorktree::CHECKS_DIR}/") || TaskWorktree::CHECKS_DIR.start_with?("#{path}/")
+    end
+  end
+
+  # Agents can edit the check files and the operating model, so done reports
+  # (as risks the Owner sees) checks that changed since the Task started
+  # without being in its allowed_paths, and a done_checks setting that was
+  # lowered. Other Tasks may change shared checks for good reasons, so this
+  # never blocks.
+  def note_check_changes(mode)
+    started = task_receipts.select { |receipt| receipt.key?("project_checks_digest") }.max_by { |receipt| receipt["created_at"].to_s }
+    return unless started
+
+    if !owns_project_checks? && started["project_checks_digest"] != project_checks_digest
+      @options[:risks] << "project checks changed since this Task started and are not in its allowed_paths; confirm who changed #{TaskWorktree::CHECKS_DIR} (another Task may have)"
+    end
+    before = started["done_checks_mode"].to_s
+    if CHECK_MODE_RANK.key?(before) && CHECK_MODE_RANK[mode] < CHECK_MODE_RANK[before]
+      @options[:risks] << "done_checks was lowered from #{before} to #{mode} after this Task started"
+    end
+  end
+
+  # Runs run.sh in its own process group with output to the log, killing the
+  # whole group when the time limit passes. Returns passed, failed or timed_out.
+  def run_checks_script(script, dir, log_path, seconds)
+    env = TaskWorktree.checks_env(@target, dir, @task_id)
+    pid = File.open(log_path, "w") do |log|
+      Process.spawn(env, "sh", script, chdir: dir, in: File::NULL, out: log, err: log, pgroup: true)
+    end
+    deadline = Time.now + seconds
+    loop do
+      _, status = Process.wait2(pid, Process::WNOHANG)
+      return status.success? ? "passed" : "failed" if status
+      break if Time.now >= deadline
+
+      sleep 0.2
+    end
+    signal_group(pid, "TERM")
+    20.times do
+      break if Process.wait2(pid, Process::WNOHANG)
+
+      sleep 0.1
+    end
+    # Children may outlive the shell; a group left with only a zombie
+    # leader answers EPERM on macOS, which means there is nothing to kill.
+    signal_group(pid, "KILL")
+    begin
+      Process.wait(pid)
+    rescue Errno::ECHILD
+      nil
+    end
+    "timed_out"
+  end
+
+  def signal_group(pid, signal)
+    Process.kill(signal, -pid)
+  rescue Errno::ESRCH, Errno::EPERM
+    nil
+  end
+
   def check(code, ready, message)
     @checks << { "code" => code, "ready" => ready, "message" => message }
   end
@@ -695,6 +844,13 @@ class TaskLifecycle
       @receipt["owner_approved"] = true
       @receipt["rework_limit"] = [rework_limit, rework_count].max
     end
+    @receipt["project_checks"] = @project_checks if @project_checks
+    # The baseline is taken when work starts after approval; resuming a
+    # blocked Task keeps it, so a change made while blocked is still seen.
+    if @from == "approved" && @to == "in_progress" && (digest = project_checks_digest)
+      @receipt["project_checks_digest"] = digest
+      @receipt["done_checks_mode"] = done_check_settings.first
+    end
     skip_reason = @options[:validation_skip_reason].to_s
     @receipt["validation_skip_reason"] = skip_reason unless skip_reason.empty?
 
@@ -727,6 +883,7 @@ class TaskLifecycle
     end
     task["updated_at"] = @date_only
     task["transition_receipt_path"] = @receipt_relative
+    task.delete("blocked_from") if @from == "blocked"
     if @options[:owner_approved]
       task["approved_by"] = "owner"
       task["rework_limit"] = [rework_limit, rework_count].max
@@ -855,7 +1012,8 @@ class TaskLifecycle
         file = Tempfile.new([".aiops-lifecycle-", ".tmp"], File.dirname(path))
         tempfiles << file
         file.binmode
-        file.chmod(originals[path] ? originals[path][:mode] : 0o644)
+        # Receipts are never rewritten; read-only makes an overwrite fail outright.
+        file.chmod(path == @receipt_path ? 0o444 : (originals[path] ? originals[path][:mode] : 0o644))
         if originals[path]
           begin
             file.chown(originals[path][:uid], originals[path][:gid])
@@ -961,6 +1119,7 @@ class TaskLifecycle
     puts "결과: #{@options[:check] ? '전이 준비 완료, 파일 변경 없음' : @summary}"
     puts "근거: #{@evidence.empty? ? @options[:validation_skip_reason] : @evidence.join(', ')}"
     puts "위험: #{@options[:risks].empty? ? '없음' : @options[:risks].join('; ')}"
+    puts "점검: #{@project_checks['result']} (#{@project_checks['log']})" if @project_checks
     puts "다음 작업: #{@next_action}"
     puts "모델 추천: aiops model recommend --role \"#{@actor_role}\" --target \"#{@target}\" --task #{@task_id}" if @command == "accept"
     puts "receipt: #{@receipt_relative}" unless @options[:check]
@@ -1005,13 +1164,9 @@ class TaskLifecycle
   end
 
   def parse_front_matter_text(text, label)
-    raise LifecycleError, "YAML front matter required: #{label}" unless text.start_with?("---\n")
-    lines = text.lines
-    closing = lines[1..]&.find_index { |line| line.strip == "---" }
-    raise LifecycleError, "YAML front matter closing marker missing: #{label}" unless closing
-    data = YAML.safe_load(lines[1...(closing + 1)].join, permitted_classes: [Date, Time, Symbol], aliases: true)
-    raise LifecycleError, "front matter must be an object: #{label}" unless data.is_a?(Hash)
-    data
+    FrontMatter.split(text, label).first
+  rescue FrontMatter::Error => e
+    raise LifecycleError, e.message
   end
 
   def find_agent(name)

@@ -3,6 +3,7 @@ set -eu
 
 repo_root="$(CDPATH= cd "$(dirname "$0")/.." && pwd)"
 tmpdir="$(mktemp -d "${TMPDIR:-/tmp}/aiops-e2e-risk-profile.XXXXXX")"
+. "$repo_root/tests/lib/set_status.sh"
 trap 'rm -rf "$tmpdir"' EXIT INT TERM
 project="$tmpdir/project"
 mkdir -p "$project/.ai_project/tasks/active" "$project/.ai_project/reports" "$project/.ai_project/handoffs" "$project/docs" "$project/src" "$project/schemas"
@@ -161,16 +162,14 @@ ruby -rjson -e '
 "$repo_root/bin/aiops" task status T-20260813-101 --target "$project" > "$tmpdir/status.out"
 grep -q '^risk_profile: light$' "$tmpdir/status.out"
 
-"$repo_root/bin/aiops" task transition T-20260813-102 \
-  --target "$project" --to in_progress --role "Execution Role" --by "Lead Agent" \
-  > "$tmpdir/standard-progress.out"
+set_status "$(ls $project/.ai_project/tasks/*/T-20260813-102.md)" in_progress "Lead Agent" "Execution Role" "Lead Agent" && printf 'status: in_progress\n' > "$tmpdir/standard-progress.out"
 if "$repo_root/bin/aiops" task transition T-20260813-102 \
   --target "$project" --to completion_review --role "Execution Role" --by "Lead Agent" \
   > "$tmpdir/standard-direct-completion.out" 2>&1; then
   printf '%s\n' "Standard task used the Light-only direct completion transition" >&2
   exit 1
 fi
-grep -q 'invalid transition: in_progress -> completion_review' "$tmpdir/standard-direct-completion.out"
+grep -q 'task transition only moves a Task to' "$tmpdir/standard-direct-completion.out"
 
 "$repo_root/bin/aiops" project context --target "$project" --role execution \
   --task T-20260813-102 --json > "$tmpdir/standard-context.json"

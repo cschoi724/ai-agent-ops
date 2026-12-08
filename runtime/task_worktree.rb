@@ -15,6 +15,7 @@
 require "date"
 require "optparse"
 require "yaml"
+require_relative "front_matter"
 
 module TaskWorktree
   # Statuses of a Task that is being worked on (its paths are in use).
@@ -26,12 +27,9 @@ module TaskWorktree
 
   module_function
 
+  # Listings skip broken files (aiops doctor reports them).
   def parse_front_matter(text)
-    match = text.match(/\A---\n(.*?)\n---\n/m)
-    return {} unless match
-
-    data = YAML.safe_load(match[1], permitted_classes: [Date, Time, Symbol], aliases: true)
-    data.is_a?(Hash) ? data : {}
+    FrontMatter.data(text) || {}
   end
 
   def read_front_matter(path)
