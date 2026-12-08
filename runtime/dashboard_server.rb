@@ -90,7 +90,10 @@ class DashboardServer
 
   def install_signal_handlers
     %w[INT TERM].each do |signal|
-      Signal.trap(signal) { @server&.close }
+      # Closing a socket another thread is blocked on can raise inside a trap
+      # handler (ThreadError), which would end the server with an error, so
+      # the close runs on its own thread.
+      Signal.trap(signal) { Thread.new { @server&.close unless @server&.closed? } }
     end
   end
 

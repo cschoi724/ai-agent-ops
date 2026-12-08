@@ -29,6 +29,7 @@
 
 ### Fixed
 
+- `aiops project dashboard --serve` closes its socket outside the signal handler, so stopping it with Ctrl+C or TERM no longer ends it with an error when a thread is waiting on the socket.
 - Transition receipts are written read-only, so an overwrite fails even outside the guard. Receipts are never rewritten.
 - `aiops status` and `project health` no longer count finished (done or cancelled) Tasks as missing metadata because they have no target Role, and "unresolved decisions" now counts operating model settings left as `pending_decision` (named in the message) instead of every TODO, TBD, or "unresolved" word in reports and records.
 - The guard hook blocks a tool call (exit 2) when ruby is missing instead of letting it through unchecked.

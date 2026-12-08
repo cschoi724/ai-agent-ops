@@ -250,11 +250,37 @@ ruby -rjson -e '
 printf -- '---\nschema: aiops.operating_model.v1\nproject: OrchestrateFixture\nworkflow_policy: skip_scoped_for_simple_tasks\n---\n\n# Operating Model\n' > "$project/.ai_project/operating_model.md"
 skip_task="T-20261117-009"
 skip_file="$project/.ai_project/tasks/active/$skip_task.md"
-sed -e "s/$task/$skip_task/g" -e 's/^status: .*/status: proposed/' -e 's/^type: .*/type: docs/' -e 's/^workflow: .*/workflow: docs/' \
-  -e 's/^target_agent: .*/target_agent: Lead Agent/' -e 's/^target_role: .*/target_role: Lead Role/' \
-  -e 's#^\( *\)- src/$#\1- docs/#' -e 's/^title: .*/title: Fix typo/' -e 's/^approved_by: .*/approved_by:/' \
-  -e 's/^locked_by: .*/locked_by:/' -e 's/^transition_receipt_path: .*//' "$task_file" > "$skip_file"
-sed -i.bak '/^# Login retry/,$d' "$skip_file" && rm -f "$skip_file.bak" && printf '# Fix typo\n' >> "$skip_file"
+cat > "$skip_file" <<EOF
+---
+schema: aiops.task.v1
+id: $skip_task
+title: Fix typo
+status: proposed
+type: docs
+priority: medium
+workflow: docs
+team: Development Team
+target_agent: Lead Agent
+target_role: Lead Role
+required_capabilities:
+  - planning
+depends_on: []
+blocks: []
+allowed_paths:
+  - docs/
+source_of_truth:
+  - .ai_project/source_of_truth.md
+approved_by:
+locked_by:
+locked_at:
+lock_session:
+updated_at: 2026-11-17
+report_to: .ai_project/reports/${skip_task}_task-report.md
+qa_to: .ai_project/qa/${skip_task}_qa-report.md
+---
+
+# Fix typo
+EOF
 "$aiops" orchestrate plan "$skip_task" --target "$project" --operator "Lead Agent" --json > "$tmpdir/plan.json"
 [ "$(field next.requires_owner_approval)" = "true" ] || { cat "$tmpdir/plan.json" >&2; fail "a light proposed Task should wait for the Owner under skip_scoped_for_simple_tasks"; }
 "$aiops" approve 009 --target "$project" > "$tmpdir/approve.out" 2>&1 || { cat "$tmpdir/approve.out" >&2; fail "aiops approve should approve a light proposed Task under the skip policy"; }
