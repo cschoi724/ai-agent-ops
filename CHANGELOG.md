@@ -10,6 +10,12 @@
 
 ## Unreleased
 
+### Added
+
+- `aiops feedback new` records a problem with aiops itself (bug, confusing guide, request) in `.ai_project/ops_feedback/FB-YYYYMMDD-NNN.md` with the aiops version, install method, and OS filled in. Project agents only record; judging and fixing happens in ai-agent-ops.
+- `aiops feedback send FB-ID` first refuses text that looks like project content rather than aiops behavior (product file names, commit-like ids, URLs outside ai-agent-ops, code blocks, long log lines, credentials, and the words in `.ai_project/ops_feedback/private_words.txt`) and names the lines to rewrite. It then shows the issue text with project, team, and Agent names (including unregistered `<Name> Agent` names), paths, and emails masked; with `--yes` it opens a `[aiops-feedback]` issue on the ai-agent-ops repository through `gh` (`--gh-user` / `AIOPS_FEEDBACK_GH_USER` picks the account), or prints a prefilled issue link when `gh` cannot send. Adapters tell agents to offer sending and to send only when the Owner says so.
+- Repository side: the `aiops feedback` issue form and `scripts/feedback_inbox.sh` for the developer agent, with the triage steps in DEVELOPMENT.md §7.1.
+
 ## 0.21.1 - 2026-12-09
 
 ### Added
