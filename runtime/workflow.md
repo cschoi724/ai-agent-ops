@@ -285,7 +285,7 @@ Ops Governance Role은 모든 Task에 개입하지 않는다.
 - 병렬 작업 충돌 위험이 있다.
 - 새 Role 또는 Capability가 반복적으로 필요하다.
 
-운영 이슈는 `.ai_project/ops_issues.md`에 기록하고, 확정된 운영 결정은 `.ai_project/ops_decisions.md`에 기록한다.
+운영 이슈는 `.ai_project/ops_issues.md`에 기록하고, 확정된 운영 결정은 `.ai_project/ops_decisions.md`에 기록한다. aiops 자체의 문제(오류, 잘못된 안내, 기능 요청)는 `aiops feedback new`로 `.ai_project/ops_feedback/`에 기록하고, Owner가 보내라고 하면 `aiops feedback send FB-ID --yes`로 ai-agent-ops GitHub 이슈로 보낸다. 판단과 수정은 ai-agent-ops 개발 쪽이 한다.
 
 ## 6. Bootstrap Role 매핑
 

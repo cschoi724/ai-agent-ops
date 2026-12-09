@@ -88,6 +88,8 @@ Usage:
   aiops history new TOPIC [--category C] [--task TASK_ID]... [--title TEXT] [--summary TEXT] [--target DIR]
   aiops history index [--target DIR]
   aiops history lint [--target DIR]
+  aiops feedback new --title TEXT [--kind bug|confusing|request|other] [--by AGENT] [--happened TEXT] [--steps TEXT] [--expected TEXT] [--cause TEXT] [--workaround TEXT] [--target DIR]
+  aiops feedback send FB-ID [--yes] [--hide WORD]... [--gh-user LOGIN] [--target DIR]
   aiops ci init [--target DIR] [--provider github] [--force]
   aiops export runtime [--target DIR] [--output FILE]
   aiops version [--core DIR]
@@ -169,6 +171,8 @@ Examples:
   aiops knowledge pack ios_login --create --task T-YYYYMMDD-001
   aiops knowledge lint
   aiops history new disk-cleanup --category cleanup --task T-YYYYMMDD-001 --title "디스크 정리" --summary "오래된 worktree와 빌드 폴더 정리"
+  aiops feedback new --title "approve가 같은 Role 담당 둘에서 멈춤" --kind bug --by "Lead Agent" --happened "..."
+  aiops feedback send FB-YYYYMMDD-001
   aiops ci init
   aiops export runtime
   aiops bootstrap-guide
@@ -6472,6 +6476,14 @@ cmd_history() {
   exec ruby "$history_runtime" "$@"
 }
 
+cmd_feedback() {
+  command -v ruby >/dev/null 2>&1 || die "ruby is required for aiops feedback"
+  feedback_runtime="$(default_core_dir)/runtime/ops_feedback.rb"
+  [ -f "$feedback_runtime" ] || die "feedback runtime missing: $feedback_runtime"
+  [ "$#" -gt 0 ] || die "feedback requires an action: new, send"
+  exec ruby "$feedback_runtime" "$@"
+}
+
 # Archived or done Tasks whose report is gone and that no history record
 # mentions: their evidence was removed without keeping the reasoning.
 task_evidence_without_history() {
@@ -7253,6 +7265,7 @@ cmd_release_check() {
     "$core/runtime/orchestrate.rb" \
     "$core/runtime/task_worktree.rb" \
     "$core/runtime/history.rb" \
+    "$core/runtime/ops_feedback.rb" \
     "$core/runtime/front_matter.rb" \
     "$core/runtime/project_model.rb" \
     "$core/runtime/operating_model.rb" \
@@ -7754,6 +7767,7 @@ main() {
     worktree) cmd_worktree "$@" ;;
     knowledge) cmd_knowledge "$@" ;;
     history) cmd_history "$@" ;;
+    feedback) cmd_feedback "$@" ;;
     ci) cmd_ci "$@" ;;
     export) cmd_export "$@" ;;
     version) cmd_version "$@" ;;

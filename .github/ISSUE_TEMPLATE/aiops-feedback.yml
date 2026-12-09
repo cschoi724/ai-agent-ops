@@ -1,0 +1,50 @@
+name: aiops feedback
+description: Report a problem with aiops itself (bug, confusing guide, or request). `aiops feedback send` fills this in for you.
+title: "[aiops-feedback] "
+labels: ["aiops-feedback"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. Write only about aiops behavior; leave out product code, customer or company names, and internal addresses.
+  - type: input
+    id: version
+    attributes:
+      label: aiops version and install
+      description: "Output of `aiops version`, and how it was installed (homebrew, git, copy)."
+      placeholder: "0.21.1 (homebrew)"
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind
+      options:
+        - bug (오류)
+        - confusing (사용법 혼동)
+        - request (기능 요청)
+        - other (기타)
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: 현상 (what happened)
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 재현 방법 (steps)
+  - type: textarea
+    id: expected
+    attributes:
+      label: 기대 동작 (expected)
+  - type: textarea
+    id: cause
+    attributes:
+      label: 추정 원인 (suspected cause)
+  - type: textarea
+    id: workaround
+    attributes:
+      label: 임시 조치 (workaround)
