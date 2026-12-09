@@ -88,7 +88,7 @@ YourProject/
 | `aiops seed --adapter both` | 프로젝트에 AI Ops core, Agent adapter, Role subagent, skill, `.ai/` 보호 hook 연결 |
 | `aiops guard verify-core` | `.ai/` core 무결성 확인 |
 | `aiops guard allow-structure-edit` / `lock-structure` | Owner가 Agent에게 Operator Role 변경을 잠시 허용하거나 다시 잠금 |
-| `aiops approve [TASK_ID\|끝자리] [--all]` | Owner 전용 승인 단축 명령. 승인 대기 Task가 하나면 ID 없이, 여러 개면 `aiops approve 007`처럼 끝자리로, `--all`이면 모두 승인. 프로젝트 폴더와 팀 Operator는 알아서 채움 (Claude Code에서는 `! aiops approve 007`) |
+| `aiops approve [TASK_ID\|끝자리] [--next-agent AGENT] [--all]` | Owner 전용 승인 단축 명령. 승인 대기 Task가 하나면 ID 없이, 여러 개면 Task ID로(`aiops orchestrate plan`이 알려 주는 명령), `--all`이면 모두 승인. 끝자리는 승인 대기 Task 중에서만 찾는다. 같은 팀에 같은 Role 담당이 여럿이면 Lead가 Task의 `execution_agent`에 역할에 맞는 담당을 적어 두고, aiops는 임의로 고르지 않는다(`--next-agent`는 Owner가 직접 바꿀 때만). 프로젝트 폴더와 팀 Operator는 알아서 채움 (Claude Code에서는 `! aiops approve T-20261208-007`) |
 | `aiops orchestrate next --operator AGENT` | Operator 팀의 열린 Task 전체와 다음 단계, 진행 중 수, 지금 같이 시작할 Task(경로가 겹치지 않는 Task) 계산 (읽기 전용) |
 | `aiops worktree checks [TASK_ID] [--dir DIR]` | `.ai_project/checks/run.sh` 프로젝트 점검을 Task 작업 폴더나 지정 폴더 대상으로 실행 |
 | `aiops orchestrate plan TASK_ID --operator AGENT` | Operator Role 세션의 다음 단계, 담당 subagent, 실행 명령, Owner 승인 필요 여부 계산 (읽기 전용) |

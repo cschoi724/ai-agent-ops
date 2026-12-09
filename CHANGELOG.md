@@ -10,6 +10,16 @@
 
 ## Unreleased
 
+### Added
+
+- `aiops approve TASK_ID --next-agent AGENT` names the next Agent when a team has several Agents with the same Role. Tasks can also name it ahead of approval with `execution_agent` (and `verification_agent` for verification); `--next-agent` wins over the field.
+- When the next Agent still cannot be chosen by Role, aiops does not guess (no workload or registry-order fallback). `aiops orchestrate plan` stops with `next.receiver_choices` and tells the Lead Agent to set `execution_agent` before asking the Owner, and `aiops approve` explains the same instead of failing in the lifecycle. The tie message names only the tied Agents.
+
+### Fixed
+
+- Choosing the next Agent now also counts the Task's `required_capabilities` that each Agent declares, so Agents of the same team with different capabilities no longer always tie.
+- `aiops approve SUFFIX` narrows a suffix that matches Tasks of several dates to the Tasks waiting for the Owner, and lists full IDs when several remain. Adapters tell agents to pass on the command `aiops orchestrate plan` gives instead of making up a suffix.
+
 ## 0.21.0 - 2026-12-08
 
 ### Added

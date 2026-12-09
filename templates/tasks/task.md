@@ -14,6 +14,8 @@ team_lead: {{TEAM_LEAD}}
 workflow: {{WORKFLOW}}
 target_agent: {{LEAD_AGENT}}
 target_role: Lead Role
+execution_agent:
+verification_agent:
 required_capabilities:
   - {{REQUIRED_CAPABILITY}}
 ownership:

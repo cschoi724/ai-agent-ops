@@ -27,9 +27,9 @@ Role 모델은 책임을 정의하고, 이 문서는 그 책임을 한 세션에
 - Verification subagent에게는 Task, 변경 diff, 작업 보고서만 넘기고 Execution의 추론 과정은 넘기지 않는다.
 - Operator Agent 자신은 Execution과 Verification을 수행하거나 받지 않는다.
 - `approved` 진입은 Owner 승인(`--owner-approved`)이 있어야 한다. `--dispatched-by` 유무와 관계없이 다음 경우에 적용된다: Task `team`에 enabled Operator가 있음, 담당 Agent가 Operator이거나 Operator가 있는 팀 소속, Task에 `team`이 없음, `team`이 없는 Operator가 있음. Operator가 없는 다른 팀은 기존 승인 흐름을 그대로 쓴다.
-- Owner는 `aiops approve [TASK_ID|끝자리]`로 승인한다(Claude Code 대화창에서는 `! aiops approve 007`). 프로젝트 폴더, 팀 Operator, Task ID를 알아서 채워 `--owner-approved` 전이를 실행한다. `aiops approve`와 `--owner-approved`는 Agent 도구 호출로는 guard가 차단한다.
+- Owner는 `aiops approve [TASK_ID|끝자리]`로 승인한다(Claude Code 대화창에서는 `! aiops approve T-20261208-007`). 끝자리는 승인 대기 Task 중에서만 찾고, 그래도 여럿이면 전체 ID 목록을 보여 준다. 다음 담당은 `--next-agent` > Task의 `execution_agent`(검증은 `verification_agent`) > 자동 선택(같은 팀, 플랫폼 단어, `required_capabilities`와 Agent `capabilities`가 겹치는 수) 순서로 정한다. 자동 선택이 동점이면 aiops는 일이 적은 담당이나 등록 순서 같은 역할과 무관한 기준으로 고르지 않는다. `aiops orchestrate plan`은 `stopped`와 `next.receiver_choices`를 내고, Lead Agent가 역할에 맞는 담당을 `execution_agent`(검증은 `verification_agent`)에 적은 뒤 plan을 다시 확인하고 Owner에게 승인을 요청한다. 프로젝트 폴더, 팀 Operator, Task ID를 알아서 채워 `--owner-approved` 전이를 실행한다. `aiops approve`와 `--owner-approved`는 Agent 도구 호출로는 guard가 차단한다.
 - 승인 여부와 재작업 허용 횟수는 Owner 승인이 기록된 transition receipt로 판단한다. Task의 `approved_by`, `rework_limit`, CLI 기록은 표시용이다. 재작업 횟수가 허용 횟수(기본 1) 이내면 처음 승인을 유지하고, 넘으면 Owner가 다시 승인한다.
-- 진행 순서는 `aiops orchestrate plan TASK_ID --operator AGENT --json`이 계산한다. Operator는 plan의 `state`가 `needs_owner` 또는 `stopped`이면 멈추고 Owner에게 보고한다.
+- 진행 순서는 `aiops orchestrate plan TASK_ID --operator AGENT --json`이 계산한다. Operator는 plan의 `state`가 `needs_owner` 또는 `stopped`이면 멈추고 Owner에게 보고한다. 단, `next.receiver_choices`로 멈춘 경우는 Lead Agent가 담당을 Task에 적어 해결한다.
 - 프로젝트에서 처음 `operated_session`을 시작할 때 Owner에게 commit 범위, push·PR·merge 방침, 재작업 횟수를 묻고 `.ai_project/ops_decisions.md`에 `aiops:operated-session-consent`로 기록한다.
 - Claude Code와 Codex 모두 `aiops-run` skill이 이 절차를 따른다.
 

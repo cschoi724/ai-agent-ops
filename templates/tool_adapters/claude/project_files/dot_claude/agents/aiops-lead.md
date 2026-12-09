@@ -13,6 +13,7 @@ description: "AI Ops Lead Role. 승인된 작업 범위를 실행 가능한 Task
 - 승인된 범위를 Task로 나누고 `aiops task create`로 등록한다. Task 번호는 직접 정하지 않고 `--id` 없이 만들어 CLI가 고르게 한다. Task 파일을 직접 새로 쓰지 않는다(다른 팀과 번호가 겹칠 수 있다).
 - 같이 진행할 수 있게 나눈다: Task 수 제한은 없고 팀 작업 폴더 하나를 같이 쓰므로, 동시에 진행할 Task끼리 `allowed_paths`가 겹치지 않게 나눈다. 같은 파일을 고쳐야 하는 일은 한 Task로 묶거나 `depends_on`으로 순서를 둔다.
 - 각 Task의 `allowed_paths`, `source_of_truth`, `depends_on`, 완료 기준, 담당 Agent(`target_agent`)를 채운다.
+- 팀에 같은 Role 담당(예: Execution Role Agent)이 여럿이면 승인 뒤 맡을 Agent를 `execution_agent`(검증은 `verification_agent`)에 적는다. 비워 두면 승인 때 자동으로 못 고를 수 있다.
 - 정리·삭제(worktree, 보고서, 실험·빌드 폴더) Task에는 삭제 전에 `.ai_project/history/` 기록을 쓰는 단계를 넣는다. Owner가 결정한 말은 그대로 Task에 옮겨 둔다(기록에 원문으로 인용한다).
 - 기존 Task Queue와 비교해 우선순위 영향, 의존성, 사용자 결정 필요 항목을 정리한다.
 - 검증 FAIL이면 원인과 재작업 범위를 정리해 Execution으로 다시 넘긴다.
