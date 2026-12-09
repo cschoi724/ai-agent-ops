@@ -303,13 +303,20 @@ class TaskLifecycle
       @next_agent = find_agent(@options[:next_agent])
       raise LifecycleError, "next Agent is not registered: #{@options[:next_agent]}" unless @next_agent
       @next_agent_name = agent_name(@next_agent)
+    elsif (hint = receiver_hint)
+      field, name = hint
+      @next_agent = find_agent(name)
+      raise LifecycleError, "Task #{field} names an Agent that is not registered: #{name}" unless @next_agent
+      @next_agent_name = agent_name(@next_agent)
     else
       candidates = eligible_agents(@next_role)
       candidates = candidates.reject { |agent| agent_name(agent) == @actor_name } if separation_required?
       @next_agent = choose_receiver(candidates)
       unless @next_agent
-        names = candidates.map { |agent| agent_name(agent) }.join(", ")
-        raise LifecycleError, "cannot choose next #{@next_role} Agent#{names.empty? ? '' : ": #{names}"}; use --next-agent"
+        names = tied_receivers(candidates).map { |agent| agent_name(agent) }.join(", ")
+        field = RECEIVER_HINT_FIELDS[@next_role]
+        hint = field ? "the Lead Agent sets #{field} on the Task by Role, or " : ""
+        raise LifecycleError, "cannot choose next #{@next_role} Agent#{names.empty? ? '' : ": #{names}"}; #{hint}use --next-agent AGENT"
       end
       @next_agent_name = agent_name(@next_agent)
     end
@@ -323,6 +330,22 @@ class TaskLifecycle
       raise LifecycleError, "#{@actor_role} and #{@next_role} must use different Agents"
     end
     ensure_capability(@next_agent, @next_role, "receiver")
+  end
+
+  # A Lead can name the next Execution or Verification Agent on the Task
+  # (execution_agent / verification_agent) when a team has several Agents
+  # with that Role. --next-agent still wins.
+  RECEIVER_HINT_FIELDS = {
+    "Execution Role" => "execution_agent",
+    "Verification Role" => "verification_agent"
+  }.freeze
+
+  def receiver_hint
+    field = RECEIVER_HINT_FIELDS[@next_role]
+    return nil unless field
+
+    name = @task[field].to_s.strip
+    name.empty? ? nil : [field, name]
   end
 
   def eligible_agents(role)
@@ -339,6 +362,16 @@ class TaskLifecycle
     maximum.positive? && best.length == 1 ? best.first : nil
   end
 
+  # The Agents sharing the best positive score; every candidate when none
+  # scores, so the message names who the Lead Agent chooses from.
+  def tied_receivers(candidates)
+    scored = candidates.map { |agent| [receiver_score(agent), agent] }
+    maximum = scored.map(&:first).max.to_i
+    return candidates unless maximum.positive?
+
+    scored.select { |score, _agent| score == maximum }.map(&:last)
+  end
+
   def receiver_score(agent)
     score = 0
     task_team = @task["team"].to_s.downcase
@@ -348,6 +381,11 @@ class TaskLifecycle
     %w[ios android backend design product web data security].each do |token|
       score += 20 if signals.include?(token) && agent_signals.include?(token)
     end
+    # Each required capability the Agent declares breaks ties between Agents
+    # of the same team and Role.
+    required = Array(@task["required_capabilities"]).map { |value| value.to_s.strip.downcase }.reject(&:empty?)
+    declared = Array(agent["capabilities"]).map { |value| value.to_s.strip.downcase }
+    score += 10 * (required & declared).length
     score
   end
 

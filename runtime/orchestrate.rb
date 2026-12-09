@@ -222,6 +222,16 @@ class OrchestrationPlan
     @skip_scoped = false
   end
 
+  # The lifecycle check names the candidates when it cannot pick the next
+  # Agent (same team and Role, same score); nil when it can.
+  def receiver_choices(argv)
+    check = precheck(argv)
+    return nil if check["ready"]
+
+    names = check["error"].to_s[/cannot choose next .+? Agent: (.+?); /, 1]
+    names && names.split(", ").map(&:strip).reject(&:empty?)
+  end
+
   def precheck(argv)
     command = [aiops_bin, *argv[1..-1], "--target", @target, "--check", "--json"]
     out, err, status = Open3.capture3(*command)
@@ -280,6 +290,14 @@ class OrchestrationPlan
     if next_step["requires_owner_approval"]
       next_step["argv"] = argv + ["--owner-approved"]
       next_step["owner_command"] = ["aiops", "approve", OwnerApproval.short_id(@task_id, task_ids)]
+      choices = receiver_choices(next_step["argv"])
+      # Who takes the Task is a Role decision for the Lead, not something to
+      # guess or hand to the Owner: stop until the Task names the Agent.
+      next_step["receiver_choices"] = choices if choices
+      if choices && plan["state"].nil?
+        plan["state"] = "stopped"
+        plan["reason"] = "several Agents can take the Task (next.receiver_choices); the Lead Agent sets execution_agent (verification_agent for verification) on the Task by Role before asking the Owner"
+      end
       if plan["state"].nil?
         plan["state"] = "needs_owner"
         plan["reason"] = if owner_approved?
@@ -326,6 +344,11 @@ class OrchestrationPlan
     puts "실패 시: #{shell_line(step['on_fail'])}" if step["on_fail"]
     return unless step["requires_owner_approval"]
 
+    if step["receiver_choices"]
+      puts "Owner 승인 전에 할 일: 같은 Role 담당이 여럿입니다 (#{step['receiver_choices'].join(', ')})."
+      puts "  Lead Agent가 역할에 맞는 담당을 Task의 execution_agent(검증은 verification_agent)에 적은 뒤 plan을 다시 확인합니다."
+      return
+    end
     short = step["owner_command"].join(" ")
     puts "Owner 승인 필요: Owner(사용자)가 직접 `#{short}` 를 실행합니다 (Claude Code 대화창에서는 `! #{short}`)"
   end
@@ -470,12 +493,14 @@ class OwnerApproval
 
   def parse!
     remaining = OptionParser.new do |opts|
-      opts.banner = "usage: aiops approve [TASK_ID|SUFFIX] [--all] [--target DIR]"
+      opts.banner = "usage: aiops approve [TASK_ID|SUFFIX] [--next-agent AGENT] [--all] [--target DIR]"
       opts.on("--target DIR") { |value| @target = File.expand_path(value) }
       opts.on("--all") { @all = true }
+      opts.on("--next-agent AGENT") { |value| @next_agent = value }
     end.parse(@argv)
     raise OrchestrationError, "Task는 하나만 지정하세요" if remaining.length > 1
     raise OrchestrationError, "--all 과 Task ID는 함께 쓸 수 없습니다" if @all && !remaining.empty?
+    raise OrchestrationError, "--next-agent 는 Task 하나를 승인할 때만 씁니다" if @next_agent && @all
 
     @query = remaining.first
     @target ||= find_root(Dir.pwd)
@@ -561,7 +586,13 @@ class OwnerApproval
     matches = tasks.select { |task| task["id"] == @query || task["id"].end_with?("-#{@query.sub(/\A-/, '')}") }
     raise OrchestrationError, "Task를 찾을 수 없습니다: #{@query}" if matches.empty?
     if matches.length > 1
-      raise OrchestrationError, "#{@query} 에 맞는 Task가 여러 개입니다: #{matches.map { |task| task['id'] }.join(', ')}. 전체 ID를 쓰세요."
+      # Task numbers restart every day, so a suffix matches several dates;
+      # only the Tasks waiting for the Owner are candidates.
+      waiting = pending(matches).map(&:first)
+      matches = waiting if waiting.any?
+    end
+    if matches.length > 1
+      raise OrchestrationError, "#{@query} 에 맞는 Task가 여러 개입니다. 전체 ID로 실행하세요:\n#{matches.map { |task| "  aiops approve #{task['id']}" }.join("\n")}"
     end
 
     task = matches.first
@@ -596,6 +627,13 @@ class OwnerApproval
     raise OrchestrationError, "#{task['id']} 의 승인 명령을 만들 수 없습니다: #{plan['reason']}" unless argv[0, 3] == %w[aiops task advance]
 
     argv << "--owner-approved" unless argv.include?("--owner-approved")
+    if @next_agent
+      argv += ["--next-agent", @next_agent]
+    elsif step["receiver_choices"]
+      raise OrchestrationError, "#{task['id']} 는 같은 Role 담당이 여럿이라(#{step['receiver_choices'].join(', ')}) 다음 담당이 정해지지 않았습니다.\n" \
+                                "  Lead Agent에게 Task의 execution_agent를 역할에 맞게 채우게 한 뒤 다시 승인하세요.\n" \
+                                "  직접 정하려면: aiops approve #{task['id']} --next-agent \"<담당>\""
+    end
     puts "Owner 승인: #{task['id']} #{task['title']}"
     puts "  팀: #{task['team']}" unless task["team"].to_s.empty?
     puts "  담당: #{task['target_agent']} / #{task['target_role']}"
