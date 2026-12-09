@@ -10,6 +10,8 @@
 
 ## Unreleased
 
+## 0.21.1 - 2026-12-09
+
 ### Added
 
 - `aiops approve TASK_ID --next-agent AGENT` names the next Agent when a team has several Agents with the same Role. Tasks can also name it ahead of approval with `execution_agent` (and `verification_agent` for verification); `--next-agent` wins over the field.
