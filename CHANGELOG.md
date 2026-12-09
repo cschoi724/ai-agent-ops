@@ -10,6 +10,8 @@
 
 ## Unreleased
 
+## 0.22.0 - 2026-12-09
+
 ### Added
 
 - `aiops feedback new` records a problem with aiops itself (bug, confusing guide, request) in `.ai_project/ops_feedback/FB-YYYYMMDD-NNN.md` with the aiops version, install method, and OS filled in. Project agents only record; judging and fixing happens in ai-agent-ops.
