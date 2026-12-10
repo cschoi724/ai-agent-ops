@@ -21,6 +21,8 @@ AI Ops는 특정 브랜치 전략을 강제하지 않는다. 대신 프로젝트
 
 ## 3. Canonical Status Ref
 
+운영 루트 + 팀 저장소 구성(`team_repository_policy.md`)에서도 `canonical_status_ref`는 운영 루트의 `.ai_project` 상태를 가리킨다. 운영 루트가 Git이 아니면 비워 두고 로컬 Task 파일을 기준으로 한다.
+
 `canonical_status_ref`는 프로젝트의 최신 공용 운영 상태를 판단하는 Git ref다.
 
 예:

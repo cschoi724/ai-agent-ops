@@ -10,6 +10,16 @@
 
 ## Unreleased
 
+### Added
+
+- Operations root + team repositories as an official layout: the Agent Registry can list `teams: [{team, repository, base_branch}]` so each team keeps its code in its own Git repository while `.ai_project` stays in the operations root. A Task can override with `repository` / `base_branch`. See `policies/team_repository_policy.md`; bootstrap asks about it for `multi_team`.
+- `aiops doctor` checks that each team repository exists, is its own Git repository, and has its base branch.
+
+### Fixed
+
+- `aiops task close` works for Tasks in a team repository: it cleans the branch in the team repository, checks the merge against the team base branch, reads the Task status from the operations root (its `canonical_status_ref` when the root is a Git repository, else the local Task file), and keeps a team folder that other Tasks share. Before, it always ran Git in the operations root and failed or looked at the wrong repository.
+- The Task folder (`worktree_path`, else the team repository), worktree checks, done checks, and the changed-path check follow the team repository.
+
 ## 0.22.0 - 2026-12-09
 
 ### Added

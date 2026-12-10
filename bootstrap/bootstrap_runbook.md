@@ -125,6 +125,7 @@ Fast Track에서는 아래 질문만 사용한다.
 2. 지금 단계는 아이디어, 기획, 구현 준비, 운영만 도입 중 어디에 가까운가요?
 3. 당장 코드를 만들 계획이 있나요, 운영/기획부터 정리할까요?
 4. 혼자 쓰는 작은 프로젝트인가요, 여러 Agent가 역할을 나눠야 하나요?
+   - 여러 팀(`multi_team`)이면: 팀 코드를 저장소 하나에 둘까요, 팀마다 저장소를 따로 둘까요? 따로 두면 Agent Registry `teams[].repository`(운영 루트 기준 경로)와 `base_branch`를 Draft에 넣는다(`policies/team_repository_policy.md`).
 5. Git/PR 규칙까지 지금 정할까요, 나중에 정할까요?
 6. Agent가 프로젝트 맥락을 빠르게 이해하도록 최소 Knowledge Wiki를 만들까요?
 
