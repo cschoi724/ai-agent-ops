@@ -10,6 +10,8 @@
 
 ## Unreleased
 
+## 0.23.0 - 2026-12-10
+
 ### Added
 
 - Operations root + team repositories as an official layout: the Agent Registry can list `teams: [{team, repository, base_branch}]` so each team keeps its code in its own Git repository while `.ai_project` stays in the operations root. A Task can override with `repository` / `base_branch`. See `policies/team_repository_policy.md`; bootstrap asks about it for `multi_team`.
