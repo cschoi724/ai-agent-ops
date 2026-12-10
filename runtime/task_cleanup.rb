@@ -13,6 +13,7 @@ require "tmpdir"
 require "uri"
 require "yaml"
 require_relative "front_matter"
+require_relative "task_worktree"
 
 class TaskCleanupError < StandardError; end
 
@@ -95,8 +96,9 @@ class TaskCleanup
   end
 
   def with_task_lock
+    @git_dir = code_repository
     common = capture_git("rev-parse", "--git-common-dir", allow_failure: true)&.strip
-    lock_root = common && !common.empty? ? File.expand_path(common, @target) : File.join(Dir.tmpdir, "aiops-task-cleanup-locks", Digest::SHA256.hexdigest(@target)[0, 16])
+    lock_root = common && !common.empty? ? File.expand_path(common, @git_dir) : File.join(Dir.tmpdir, "aiops-task-cleanup-locks", Digest::SHA256.hexdigest(@target)[0, 16])
     FileUtils.mkdir_p(File.join(lock_root, "aiops-locks"))
     lock_path = File.join(lock_root, "aiops-locks", "#{@task_id}.cleanup.lock")
     File.open(lock_path, File::RDWR | File::CREAT, 0o600) do |file|
@@ -109,9 +111,44 @@ class TaskCleanup
     end
   end
 
+  # Where the Task's branch lives: the Task's or its team's repository
+  # (operations root + team repositories), else the operations root.
+  def code_repository
+    task_path = task_candidates.first
+    task = task_path ? (read_front_matter(task_path).first rescue {}) : {}
+    repo = TaskWorktree.repository(@target, task)
+    @team_base_branch = TaskWorktree.base_branch(@target, task)
+    repo ? File.expand_path(repo) : @target
+  end
+
+  def task_candidates
+    Dir.glob(File.join(@target, ".ai_project", "tasks", "**", "#{@task_id}*.md")).sort
+  end
+
+  # The Task's code is in a team repository, not in the repository that
+  # holds .ai_project.
+  def split_repository?
+    code_root = capture_git("rev-parse", "--show-toplevel", allow_failure: true).to_s.strip
+    status_git_root.nil? || !same_path?(code_root, status_git_root)
+  end
+
+  def status_git_root
+    return @status_git_root if defined?(@status_git_root)
+
+    out, _err, status = Open3.capture3("git", "-C", @target, "rev-parse", "--show-toplevel")
+    @status_git_root = status.success? ? out.strip : nil
+  end
+
+  def status_git(*args)
+    output, error, status = Open3.capture3("git", "-C", @target, *args)
+    return output if status.success?
+
+    raise TaskCleanupError, "git #{args.first} failed in the operations root: #{error.lines.first.to_s.strip}"
+  end
+
   def load_context
     ensure_git_repository
-    candidates = Dir.glob(File.join(@target, ".ai_project", "tasks", "**", "#{@task_id}*.md")).sort
+    candidates = task_candidates
     raise TaskCleanupError, "task not found: #{@task_id}" if candidates.empty?
     raise TaskCleanupError, "multiple Task files found for #{@task_id}" if candidates.length > 1
 
@@ -127,12 +164,17 @@ class TaskCleanup
 
     @operating_model = read_optional_front_matter(File.join(@target, ".ai_project", "operating_model.md"))
     @strategy_text = read_optional_text(File.join(@target, ".ai_project", "branch_pr_strategy.md"))
-    @canonical_ref = canonical_ref
-    raise TaskCleanupError, "canonical_status_ref is required for task close" if @canonical_ref.empty?
-    validate_canonical_ref_name(@canonical_ref)
-    @canonical_sha = capture_git("rev-parse", "#{@canonical_ref}^{commit}").strip
-    @canonical_branch = canonical_branch_name(@canonical_ref)
-    @remote = canonical_remote_name(@canonical_ref)
+    @split = split_repository?
+    if @split
+      load_team_repository_refs
+    else
+      @canonical_ref = canonical_ref
+      raise TaskCleanupError, "canonical_status_ref is required for task close" if @canonical_ref.empty?
+      validate_canonical_ref_name(@canonical_ref)
+      @canonical_sha = capture_git("rev-parse", "#{@canonical_ref}^{commit}").strip
+      @canonical_branch = canonical_branch_name(@canonical_ref)
+      @remote = canonical_remote_name(@canonical_ref)
+    end
     @remote ||= "origin" if remote_exists?("origin")
 
     @receipt_relative = ".ai_project/.runtime/task_cleanup/#{@task_id}-cleanup-receipt.json"
@@ -158,11 +200,33 @@ class TaskCleanup
     @repository = github_repository
   end
 
+  # Team repository: the Task branch must be merged into the team's base
+  # branch (origin/<base> when the remote has it). The Task status comes from
+  # the operations root: its canonical_status_ref when that root is a Git
+  # repository with one, else the local Task file.
+  def load_team_repository_refs
+    base = @team_base_branch || "main"
+    validate_branch_name(base)
+    @remote = "origin" if remote_exists?("origin")
+    remote_base = @remote && ref_exists?("refs/remotes/#{@remote}/#{base}")
+    raise TaskCleanupError, "team repository base branch #{base} not found in #{@git_dir}" unless remote_base || ref_exists?("refs/heads/#{base}")
+
+    @canonical_ref = remote_base ? "#{@remote}/#{base}" : base
+    @canonical_sha = capture_git("rev-parse", "#{@canonical_ref}^{commit}").strip
+    @canonical_branch = base
+    @status_ref = status_git_root ? canonical_ref.to_s : ""
+    @status_ref = "" if @status_ref == "null"
+  end
+
   def validate_cleanup
-    validate_canonical_task
-    validate_recorded_canonical
-    validate_runtime_cache_policy
-    check("task_done", true, "Task is done locally and in #{@canonical_ref}")
+    if @split
+      validate_split_status
+    else
+      validate_canonical_task
+      validate_recorded_canonical
+      validate_runtime_cache_policy
+      check("task_done", true, "Task is done locally and in #{@canonical_ref}")
+    end
 
     raise TaskCleanupError, "cannot close the current branch #{@branch}; switch to the canonical worktree" if @current_branch == @branch
     check("current_branch", true, "current branch #{@current_branch} is separate from #{@branch}")
@@ -195,6 +259,25 @@ class TaskCleanup
     validate_github_protection if @options[:delete_remote] && @remote_exists
     validate_project_policy
     check("cleanup_ready", true, "Task branch cleanup is ready")
+  end
+
+  def validate_split_status
+    check("team_repository", true, "Task branch lives in team repository #{@git_dir} (base #{@canonical_ref})")
+    if @status_ref.empty?
+      check("task_done", true, "Task is done locally (operations root has no canonical_status_ref)")
+      return
+    end
+
+    validate_canonical_ref_name(@status_ref)
+    listing = status_git("ls-tree", "-r", "--name-only", @status_ref, "--", ".ai_project/tasks")
+    path = listing.lines.map(&:strip).find { |entry| File.basename(entry).start_with?(@task_id) }
+    raise TaskCleanupError, "Task #{@task_id} is not present in #{@status_ref}" unless path
+
+    data, = read_front_matter_text(status_git("show", "#{@status_ref}:#{path}"), "#{@status_ref}:#{path}")
+    raise TaskCleanupError, "canonical Task status must be done; got #{data['status']}" unless data["status"] == "done"
+
+    validate_runtime_cache_policy
+    check("task_done", true, "Task is done locally and in #{@status_ref}")
   end
 
   def validate_canonical_task
@@ -236,6 +319,11 @@ class TaskCleanup
     end
     return unless @task_worktree
     registered = @worktrees.find { |entry| same_path?(entry[:path], @task_worktree) }
+    if registered && registered[:branch] != @local_ref && shared_team_folder?
+      check("worktree_metadata", true, "Task works in the shared team folder #{@task_worktree}; it is kept")
+      @task_worktree = nil
+      return
+    end
     if registered && registered[:branch] != @local_ref
       raise TaskCleanupError, "Task worktree_path belongs to another branch: #{@task_worktree}"
     end
@@ -608,22 +696,26 @@ class TaskCleanup
   end
 
   def ensure_git_repository
-    _out, _error, status = Open3.capture3("git", "-C", @target, "rev-parse", "--git-dir")
-    raise TaskCleanupError, "task close requires a Git worktree" unless status.success?
+    _out, _error, status = Open3.capture3("git", "-C", @git_dir, "rev-parse", "--git-dir")
+    raise TaskCleanupError, "task close requires a Git worktree: #{@git_dir}" unless status.success?
+    return if same_path?(@git_dir, @target)
+
+    top = capture_git("rev-parse", "--show-toplevel", allow_failure: true).to_s.strip
+    raise TaskCleanupError, "team repository is not its own Git repository: #{@git_dir}" unless File.directory?(@git_dir) && same_path?(top, @git_dir)
   end
 
   def ref_exists?(ref)
-    _out, _error, status = Open3.capture3("git", "-C", @target, "show-ref", "--verify", "--quiet", ref)
+    _out, _error, status = Open3.capture3("git", "-C", @git_dir, "show-ref", "--verify", "--quiet", ref)
     status.success?
   end
 
   def commit_exists?(sha)
-    _out, _error, status = Open3.capture3("git", "-C", @target, "cat-file", "-e", "#{sha}^{commit}")
+    _out, _error, status = Open3.capture3("git", "-C", @git_dir, "cat-file", "-e", "#{sha}^{commit}")
     status.success?
   end
 
   def ancestor?(left, right)
-    _out, _error, status = Open3.capture3("git", "-C", @target, "merge-base", "--is-ancestor", left, right)
+    _out, _error, status = Open3.capture3("git", "-C", @git_dir, "merge-base", "--is-ancestor", left, right)
     status.success?
   end
 
@@ -646,6 +738,20 @@ class TaskCleanup
     end
     entries << current if current
     entries.compact
+  end
+
+  # A team folder that other Tasks also use (or the team repository itself)
+  # is shared, so close keeps it.
+  def shared_team_folder?
+    return true if same_path?(@task_worktree, @git_dir)
+
+    Dir.glob(File.join(@target, ".ai_project", "tasks", "**", "T-*.md")).any? do |path|
+      data, = read_front_matter(path)
+      next false if data["id"] == @task_id
+
+      other = data["worktree_path"].to_s.strip
+      !other.empty? && same_path?(File.expand_path(other, @target), @task_worktree)
+    end
   end
 
   def shared_task_ids
@@ -705,14 +811,14 @@ class TaskCleanup
   end
 
   def run_git(*args)
-    output, error, status = Open3.capture3("git", "-C", @target, *args)
+    output, error, status = Open3.capture3("git", "-C", @git_dir || @target, *args)
     return output if status.success?
     detail = error.lines.first.to_s.strip
     raise TaskCleanupError, "git #{args.first} failed#{detail.empty? ? '' : ": #{detail}"}"
   end
 
   def capture_git(*args, allow_failure: false)
-    output, error, status = Open3.capture3("git", "-C", @target, *args)
+    output, error, status = Open3.capture3("git", "-C", @git_dir || @target, *args)
     return output if status.success?
     return nil if allow_failure
     detail = error.lines.first.to_s.strip

@@ -15,6 +15,7 @@
 | `migration_policy.md` | 기존 프로젝트의 운영모델 마이그레이션 기준 |
 | `project_workspace.md` | `.ai_project/` 구조와 수정 권한 |
 | `shared_status_policy.md` | 다중 Agent/worktree의 공용 상태 기준 ref |
+| `team_repository_policy.md` | 운영 루트 하나 + 팀별 Git 저장소 구성 (`teams[].repository`) |
 | `session_orchestration_policy.md` | Agent 세션 분리와 보조 위임 기준 |
 | `update_policy.md` | 운영체계 갱신 정책 |
 | `versioning_policy.md` | core version 기록과 update risk 기준 |

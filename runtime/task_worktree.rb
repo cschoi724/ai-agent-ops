@@ -59,10 +59,40 @@ module TaskWorktree
     matches.first
   end
 
-  # Folder a Task works in: its worktree_path, else the project root.
+  # Teams can keep their code in their own Git repository under the
+  # operations root (teams: [{team, repository, base_branch}] in the Agent
+  # Registry); .ai_project stays in the operations root.
+  def team_entry(target, team)
+    key = team_key(team)
+    return nil if key.empty?
+
+    data = read_front_matter(File.join(target, ".ai_project", "agent_registry.md"))
+    Array(data["teams"]).find { |entry| entry.is_a?(Hash) && team_key(entry["team"]) == key }
+  end
+
+  # The Task's code repository: the Task's repository field, else its team's
+  # repository; nil means the operations root itself.
+  def repository(target, task)
+    explicit = task["repository"].to_s.strip
+    return File.expand_path(explicit, target) unless explicit.empty?
+
+    path = team_entry(target, task["team"]).to_h["repository"].to_s.strip
+    path.empty? ? nil : File.expand_path(path, target)
+  end
+
+  def base_branch(target, task)
+    value = task["base_branch"].to_s.strip
+    value = team_entry(target, task["team"]).to_h["base_branch"].to_s.strip if value.empty?
+    value.empty? ? nil : value
+  end
+
+  # Folder a Task works in: its worktree_path, else its team repository, else
+  # the project root.
   def folder(target, task)
     path = task["worktree_path"].to_s.strip
-    File.expand_path(path.empty? ? target : path, target)
+    return File.expand_path(path, target) unless path.empty?
+
+    repository(target, task) || File.expand_path(target)
   end
 
   # Other running Tasks that share the Task's team or folder.

@@ -3321,6 +3321,36 @@ EOF
         info "ok: .ai_project/history"
       fi
     fi
+    team_repo_lines="$(ruby -I"$(default_core_dir)/runtime" -rtask_worktree -e '
+      root = ARGV[0]
+      data = TaskWorktree.read_front_matter(File.join(root, ".ai_project/agent_registry.md"))
+      Array(data["teams"]).each do |entry|
+        next unless entry.is_a?(Hash) && !entry["repository"].to_s.strip.empty?
+        team = entry["team"].to_s
+        path = File.expand_path(entry["repository"].to_s.strip, root)
+        if !File.directory?(path)
+          puts "warn: team #{team} repository not found: #{entry["repository"]}"
+        elsif IO.popen(["git", "-C", path, "rev-parse", "--show-toplevel"], err: File::NULL, &:read).to_s.strip != File.realpath(path)
+          puts "warn: team #{team} repository is not a Git repository: #{entry["repository"]}"
+        else
+          base = entry["base_branch"].to_s.strip
+          base = "main" if base.empty?
+          if system("git", "-C", path, "show-ref", "--verify", "--quiet", "refs/heads/#{base}") || system("git", "-C", path, "show-ref", "--verify", "--quiet", "refs/remotes/origin/#{base}")
+            puts "ok: team #{team} repository #{entry["repository"]} (base #{base})"
+          else
+            puts "warn: team #{team} repository #{entry["repository"]} has no base branch #{base}"
+          end
+        end
+      end
+    ' "$target" 2>/dev/null || true)"
+    if [ -n "$team_repo_lines" ]; then
+      while IFS= read -r team_repo_line; do
+        info "$team_repo_line"
+        case "$team_repo_line" in warn:*) warnings=$((warnings + 1)) ;; esac
+      done <<EOF
+$team_repo_lines
+EOF
+    fi
     if [ -d "$target/.ai_project/tasks" ]; then
       duplicate_task_ids="$(task_duplicate_ids "$target")"
       if [ -n "$duplicate_task_ids" ]; then
@@ -7245,6 +7275,7 @@ cmd_release_check() {
     "$core/policies/knowledge_policy.md" \
     "$core/policies/migration_policy.md" \
     "$core/policies/shared_status_policy.md" \
+    "$core/policies/team_repository_policy.md" \
     "$core/policies/session_orchestration_policy.md" \
     "$core/policies/versioning_policy.md" \
     "$core/runtime/workflow.md" \

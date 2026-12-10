@@ -24,6 +24,20 @@
         "$ref": "#/$defs/agent"
       },
       "minItems": 1
+    },
+    "teams": {
+      "description": "Optional per-team settings. repository is a team's own Git repository (relative to the operations root); .ai_project stays in the operations root.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": ["team"],
+        "properties": {
+          "team": { "type": "string", "minLength": 1 },
+          "repository": { "type": "string", "minLength": 1 },
+          "base_branch": { "type": "string", "minLength": 1 }
+        }
+      }
     }
   },
   "$defs": {

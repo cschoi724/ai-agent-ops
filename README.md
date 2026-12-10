@@ -121,6 +121,7 @@ YourProject/
 | `aiops knowledge init --mode minimal` | `.ai_knowledge/` 생성 |
 | `aiops history new TOPIC --category C --task TASK_ID` | `.ai_project/history/` 기록보관소에 기록 템플릿 생성, INDEX에 한 줄 추가 |
 | `aiops history lint` / `index` | 기록보관소 검사 / 목록에 없는 기록을 INDEX에 추가 |
+| (구성) 운영 루트 + 팀별 저장소 | Agent Registry `teams: [{team, repository, base_branch}]`로 팀마다 자기 Git 저장소를 둔다. 작업 폴더, 점검, 변경 경로 검사, `aiops task close`가 팀 저장소 기준으로 동작한다(`policies/team_repository_policy.md`) |
 | `aiops feedback new --title TEXT --kind bug` | aiops 자체 문제(오류, 헷갈리는 안내, 요청)를 `.ai_project/ops_feedback/`에 기록. Agent는 기록만 하고 판단·수정은 ai-agent-ops 개발 쪽이 한다 |
 | `aiops feedback send FB-ID [--yes]` | 제품 파일 이름, 커밋 번호, 외부 주소, 코드 블록, 비밀값, `ops_feedback/private_words.txt`의 말이 있으면 보내지 않고 고쳐 쓸 줄을 알려 준다. 통과하면 프로젝트·팀·Agent 이름, 경로, 이메일을 가린 이슈 본문을 보여 주고, `--yes`면 ai-agent-ops GitHub 이슈로 보냄(공개). `gh`가 없으면 미리 채운 이슈 링크를 보여 줌. Agent는 Owner가 보내라고 할 때만 `--yes`를 쓴다 |
 | `aiops ci init` | 프로젝트용 GitHub Actions 생성 |

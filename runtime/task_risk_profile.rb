@@ -118,6 +118,13 @@ module TaskRiskProfiles
   def git_change_set(task, target, cache: nil)
     base = task["base_sha"].to_s
     base = task["status_ref_sha"].to_s if base.empty?
+    # A Task of a team with its own repository changes files there. Its
+    # recorded base is a commit of the operations root, so only the team
+    # folder's uncommitted changes are compared.
+    if TaskWorktree.repository(target, task)
+      target = TaskWorktree.folder(target, task)
+      base = ""
+    end
     repository = cached(cache, ["repository", target]) do
       _output, _error, status = Open3.capture3("git", "-C", target, "rev-parse", "--is-inside-work-tree")
       status.success?

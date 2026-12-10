@@ -173,6 +173,8 @@ Task branch 정리는 canonical ref에서 Task가 `done`이고 branch 통합 증
 
 Team별 override는 플랫폼, repo, CI, release gate가 다를 때만 둔다.
 
+팀마다 Git 저장소를 따로 두는 구성(운영 루트 + 팀 저장소)은 `team_repository_policy.md`를 따른다. Task branch, 병합 확인, `aiops task close`는 팀 저장소와 팀 base branch를 기준으로 한다.
+
 다중 worktree 또는 task branch 운영에서는 아래 값을 함께 기록한다.
 
 ```yaml

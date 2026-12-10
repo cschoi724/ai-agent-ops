@@ -580,6 +580,8 @@ custom
 | `team_basic` | Lead / Execution / Verification을 분리한 기본 팀 운영 | 작업 등록, 실행, 검증 책임이 분리된다 | 구현과 검증을 나눠 안전하게 운영하고 싶을 때 |
 | `team_pr` | 기본 팀 운영에 branch/PR/merge 흐름을 추가 | Execution은 task branch에서 작업하고 Verification 검토 후 Lead가 merge 판단한다 | 코드 프로젝트, 협업, 변경 이력 관리가 중요할 때 |
 | `multi_team` | 플랫폼/기능/모듈별 Team을 분리 | Team ownership, board, cross-team coordination이 필요하다 | iOS/Web/Backend처럼 책임 경로가 분리될 때 |
+
+`multi_team`에서 팀마다 Git 저장소를 따로 두려면 운영 루트에 `.ai_project`를 두고 Agent Registry `teams`에 `repository`(운영 루트 기준 경로)와 `base_branch`를 적는다. 자세한 기준은 `policies/team_repository_policy.md`.
 | `enterprise` | Division, QA, Release, Business까지 확장 | 운영 문서와 승인 게이트가 많아지지만 대규모 조율에 강하다 | 여러 제품/팀/릴리즈 체계가 있는 조직 |
 | `custom` | 사용자가 직접 운영 방식을 조합 | 자유도가 높지만 필수 결정값을 더 많이 확인해야 한다 | 기존 조직 규칙이 있거나 특수한 프로젝트 |
 
