@@ -10,6 +10,18 @@
 
 ## Unreleased
 
+### Fixed
+
+- A canonical commit that does not touch a Task (another team's records, a feedback note) no longer makes that Task's `status_ref_sha` stale and blocks `aiops task accept` / `advance` / `transition`. Only when the Task's own file changed in the canonical ref is its status compared, and a short hash of the current commit counts as the same commit. Before, any newer commit blocked every running Task, and `aiops sync-status` did not clear it.
+- `aiops task create` stores titles with `: `, `#`, a leading `[`, or quotes instead of failing schema validation.
+- `depends_on` gates starting work only, as `runtime/task_queue.md` describes: a Task whose dependency is still open can be scoped and approved ahead, and `aiops task accept` still waits for the dependency.
+- An operations root that is not a Git repository no longer gets a `canonical_status_ref` warning, a `needs_canonical_status_ref` readiness, or missing `status_ref_sha` counts from `aiops project health`, `snapshot`, `status-ref`, and `doctor`. Such a root leaves the ref empty by policy.
+- `aiops seed` in link mode adds `/.ai` to `.gitignore`, since the link points to this machine's install, and notes when `.ai` is already tracked. When the guard blocks `git rm --cached .ai` or `git restore --staged .ai`, it names the command for the Owner to run.
+
+### Changed
+
+- Bootstrap no longer offers `coordination: single_active_task`, and the default is `parallel_with_locks`. aiops never limited the number of running Tasks; overlapping `allowed_paths` is what blocks a start. Operating models that already say `single_active_task` keep validating.
+
 ## 0.23.0 - 2026-12-10
 
 ### Added

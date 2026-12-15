@@ -11,7 +11,7 @@ operating_mode: solo_light
 team_pattern: single_team
 workflow_policy: skip_scoped_for_simple_tasks
 ownership_model: path_plus_domain
-coordination: single_active_task
+coordination: parallel_with_locks
 board_model: project_board_only
 branch_pr: pending_decision
 canonical_status_ref:
@@ -52,7 +52,7 @@ deferred_roles:
 | team_pattern | `single_team` |
 | workflow_policy | `skip_scoped_for_simple_tasks` |
 | ownership_model | `path_plus_domain` |
-| coordination | `single_active_task` |
+| coordination | `parallel_with_locks` |
 | board_model | `project_board_only` |
 | branch_pr | `pending_decision` |
 | canonical_status_ref | unresolved |

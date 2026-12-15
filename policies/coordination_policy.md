@@ -14,8 +14,9 @@ Coordination은 여러 Agent, Role, Team이 같은 프로젝트에서 충돌 없
 
 - 한 Task의 source of truth는 Task 파일이다.
 - 다중 worktree 운영에서 공용 Task 상태는 `shared_status_policy.md`의 `canonical_status_ref` 기준으로 확인한다.
-- 병렬 작업은 ownership, lock, dependency가 명확할 때만 허용한다.
-- 불명확하면 `single_active_task`로 되돌린다.
+- 병렬이 기본이다. 진행 중 Task 수는 제한하지 않는다. 동시에 몇 개를 진행할지는 Owner가 승인하면서 조절한다.
+- 충돌은 경로로 막는다. 진행 중 Task와 `allowed_paths`가 겹치는 Task는 시작하지 못한다(`aiops task accept`). 그래서 Lead는 일을 경로가 겹치지 않게 나눈다.
+- 순서가 있으면 `depends_on`을 적는다. 선행 Task 완료는 작업을 시작할 때 확인하고, 범위 정리와 승인은 미리 할 수 있다.
 - blocked와 rework는 실패가 아니라 조율 상태다.
 - Lead Role은 병렬 가능 여부와 충돌 해소 책임을 가진다.
 
@@ -25,12 +26,11 @@ canonical 선택값은 `schemas/operating_model.schema.json`과 `runtime/bootstr
 
 | Model | 의미 | 권장 상황 |
 |---|---|---|
-| `single_active_task` | 핵심 Task 하나만 진행 | 초기 프로젝트, solo_light |
-| `parallel_with_locks` | lock과 ownership이 겹치지 않으면 병렬 허용 | 여러 Agent가 분리된 영역 작업 |
+| `parallel_with_locks` | 기본값. 경로가 겹치지 않으면 병렬로 진행 | 대부분의 프로젝트 |
 | `team_board_coordination` | Project Board와 Team Board로 병렬 조율 | multi-team |
 | `custom` | 프로젝트 규칙 사용 | 기존 PM/issue 프로세스 유지 |
 
-기존 표현인 `parallel_with_dependencies`, `parallel_by_ownership`, `lead_coordinated_parallel`은 bootstrap에서 위 canonical 값으로 매핑한다.
+기존 표현인 `parallel_with_dependencies`, `parallel_by_ownership`, `lead_coordinated_parallel`은 bootstrap에서 위 canonical 값으로 매핑한다. 예전 기본값 `single_active_task`는 더 이상 고르지 않는다. 이미 적힌 프로젝트는 오류 없이 그대로 읽지만 효과는 없다(Task 수를 세서 막지 않는다).
 
 ## 4. 병렬 작업 허용 조건
 

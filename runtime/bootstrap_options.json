@@ -411,26 +411,20 @@
     "coordination": {
       "label": "Coordination Policy",
       "question": "How should parallel work be coordinated?",
-      "default": "single_active_task",
+      "default": "parallel_with_locks",
       "option_source": "policies/coordination_policy.md",
       "record_to": ".ai_project/operating_model.md:coordination",
       "options": [
         {
-          "id": "single_active_task",
-          "label": "Single active task",
-          "description": "Only one core task is active at a time.",
-          "changes": "Minimizes conflict and is easy for new users.",
-          "recommended_when": "Solo Light, early projects, or high uncertainty."
-        },
-        {
           "id": "parallel_with_locks",
           "label": "Parallel with locks",
-          "description": "Parallel tasks are allowed when locks and ownership do not conflict.",
+          "description": "Tasks run in parallel; a Task cannot start while a running Task uses an overlapping allowed_paths entry.",
           "changes": "Requires task lock metadata and dependency checks.",
-          "recommended_when": "Multiple agents work on separate areas.",
+          "recommended_when": "Default. One agent or many, working on separate areas.",
           "aliases": [
             "parallel_with_dependencies",
-            "parallel_by_ownership"
+            "parallel_by_ownership",
+            "single_active_task"
           ]
         },
         {

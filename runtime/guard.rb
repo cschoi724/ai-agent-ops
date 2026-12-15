@@ -718,7 +718,19 @@ module AiopsGuard
         return "git #{sub} 가 기록보관소의 #{hit} 를 지우거나 옮깁니다. #{HISTORY_HINT}" if hit
       end
       hit = rest.reject { |arg| arg.start_with?("-") }.find { |arg| protection(arg) }
-      hit ? "git #{sub} 가 #{label(hit)}의 #{hit} 를 변경합니다." : nil
+      return nil unless hit
+      reason = "git #{sub} 가 #{label(hit)}의 #{hit} 를 변경합니다."
+      # Taking the .ai link out of the Git index is the Owner's step too;
+      # say which command to hand over.
+      if protection(hit) == :core && index_only?(sub, rest)
+        reason += " .ai 를 Git에서 빼려면 Owner(사용자)가 직접 실행하세요: git rm --cached .ai (link 방식이면 .gitignore 에 /.ai 도 추가)"
+      end
+      reason
+    end
+
+    def index_only?(sub, rest)
+      (sub == "rm" && rest.include?("--cached")) ||
+        (sub == "restore" && rest.include?("--staged") && !rest.include?("--worktree") && !rest.include?("-W"))
     end
 
     WHOLE_TREE_PATHS = [".", "./", ":/", ":/.", "*", "-A", "--all", "-u", "--update", "--no-ignore-removal"].freeze

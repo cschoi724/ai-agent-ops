@@ -787,6 +787,30 @@ ensure_aiops_runtime_ignored() {
   return 0
 }
 
+aiops_link_ignore_present() {
+  gitignore="$1"
+  [ -f "$gitignore" ] || return 1
+  grep -Eq '^/?\.ai/?$' "$gitignore"
+}
+
+# A link-mode .ai points to this machine's core install, so it is not
+# something to commit. Returns 0 when the rule was added.
+ensure_aiops_link_ignored() {
+  target="$1"
+  gitignore="$target/.gitignore"
+
+  if aiops_link_ignore_present "$gitignore"; then
+    return 1
+  fi
+
+  if [ -s "$gitignore" ]; then
+    printf '\n# AI Ops core link (points to this machine'"'"'s install)\n/.ai\n' >> "$gitignore"
+  else
+    printf '# AI Ops core link (points to this machine'"'"'s install)\n/.ai\n' > "$gitignore"
+  fi
+  return 0
+}
+
 runtime_status_ref_tracked() {
   target="$1"
   git -C "$target" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 1
@@ -1837,6 +1861,9 @@ cmd_status_ref() {
     else
       info "git: not_a_worktree"
     fi
+  elif ! git -C "$target" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    info "canonical_status_ref: not_needed"
+    info "note: the operations root is not a Git repository, so every session reads this .ai_project directly; leave canonical_status_ref empty"
   else
     info "canonical_status_ref: unresolved"
     info "note: set it in .ai_project/operating_model.md or .ai_project/branch_pr_strategy.md"
@@ -3057,6 +3084,17 @@ cmd_seed() {
     info "ok: .gitignore ignores .ai_project/.runtime/"
   fi
 
+  if [ -L "$target_ai" ]; then
+    if ensure_aiops_link_ignored "$target"; then
+      info "updated: .gitignore ignores the .ai link"
+    else
+      info "ok: .gitignore ignores the .ai link"
+    fi
+    if git -C "$target" ls-files --error-unmatch .ai >/dev/null 2>&1; then
+      info "note: .ai is already tracked in Git. The Owner can stop tracking it (the link stays) with: git rm --cached .ai"
+    fi
+  fi
+
   if [ "$tool_extras" = "yes" ]; then
     if command -v ruby >/dev/null 2>&1; then
       set -- install --core "$core" --target "$target" --adapter "$seed_adapter_choice"
@@ -3301,6 +3339,8 @@ cmd_doctor() {
     canonical_status_ref="$(canonical_status_ref_value "$target")"
     if [ -n "$canonical_status_ref" ]; then
       info "ok: canonical_status_ref $canonical_status_ref"
+    elif ! git -C "$target" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+      info "ok: canonical_status_ref not needed (operations root is not a Git repository)"
     else
       info "note: canonical_status_ref unresolved; recommended for multi-worktree projects"
     fi
@@ -4503,11 +4543,14 @@ cmd_task() {
         [ ! -e "$target/.ai_project/tasks/$existing_queue/$task_id.md" ] || die "task already exists: .ai_project/tasks/$existing_queue/$task_id.md"
       done
 
+      # Titles go into YAML front matter; quote them so ": ", "#", or a
+      # leading "[" in a title cannot break the file.
+      title_yaml="$(ruby -rjson -e 'print ARGV[0].to_json' "$title")" || die "cannot encode task title"
       cat > "$task_file" <<EOF
 ---
 schema: aiops.task.v1
 id: $task_id
-title: $title
+title: $title_yaml
 status: $status
 type: $workflow
 priority: $priority
@@ -4785,15 +4828,23 @@ EOF
         status_ref_sha="$(git_ref_sha "$target" "$status_ref")" || die "canonical_status_ref not found locally: $status_ref; run aiops sync-status"
         local_status_ref_sha="$(task_yaml_field "$task_file" status_ref_sha)"
 
-        if [ -n "$local_status_ref_sha" ] && [ "$local_status_ref_sha" != "$status_ref_sha" ]; then
-          info "AI Ops canonical transition guard"
-          info "task_id: $task_id"
-          info "local_status: $from_status"
-          info "canonical_status_ref: $status_ref"
-          info "local_status_ref_sha: $local_status_ref_sha"
-          info "canonical_status_sha: $status_ref_sha"
-          info "next: run aiops sync-status and reload task state"
-          die "local task status_ref_sha is stale against canonical_status_ref"
+        # A newer canonical commit that leaves this Task's file alone does
+        # not make the local Task stale; only compare statuses when the
+        # Task file changed there (or the recorded commit is unknown).
+        check_canonical_status=no
+        if [ -z "$local_status_ref_sha" ]; then
+          check_canonical_status=yes
+        elif [ "$local_status_ref_sha" != "$status_ref_sha" ]; then
+          local_status_ref_full="$(git -C "$target" rev-parse --verify --quiet "$local_status_ref_sha^{commit}" 2>/dev/null || true)"
+          if [ "$local_status_ref_full" != "$status_ref_sha" ]; then
+            if changed_task_paths="$(git -C "$target" diff --name-only --no-renames "$local_status_ref_sha" "$status_ref_sha" -- .ai_project/tasks 2>/dev/null)"; then
+              if printf '%s\n' "$changed_task_paths" | grep -q "/$task_id[^/]*\.md\$"; then
+                check_canonical_status=yes
+              fi
+            else
+              check_canonical_status=yes
+            fi
+          fi
         fi
 
         canonical_task_path="$(task_find_file_in_ref "$target" "$status_ref" "$task_id" || true)"
@@ -4806,7 +4857,7 @@ EOF
           canonical_status="$(task_yaml_field "$tmp_task" status)"
           rm -f "$tmp_task"
 
-          if [ -z "$local_status_ref_sha" ] && [ -n "$canonical_status" ] && [ "$canonical_status" != "$from_status" ]; then
+          if [ "$check_canonical_status" = yes ] && [ -n "$canonical_status" ] && [ "$canonical_status" != "$from_status" ]; then
             info "AI Ops canonical transition guard"
             info "task_id: $task_id"
             info "local_status: $from_status"

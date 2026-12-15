@@ -27,6 +27,24 @@ grep -Eq '^\.ai_project/\.runtime/$' "$tmpdir/.gitignore" || {
   exit 1
 }
 
+# A link-mode .ai points to this machine's install; it is ignored, not committed.
+grep -Eq '^/\.ai$' "$tmpdir/.gitignore" || {
+  printf '%s\n' "missing .ai link gitignore rule" >&2
+  exit 1
+}
+"$repo_root/bin/aiops" seed --target "$tmpdir" --core "$repo_root" --adapter both >/dev/null
+[ "$(grep -Ec '^/\.ai$' "$tmpdir/.gitignore")" -eq 1 ] || {
+  printf '%s\n' "reseeding should not repeat the .ai link rule" >&2
+  exit 1
+}
+copy_project="$tmpdir/copy-project"
+mkdir -p "$copy_project"
+"$repo_root/bin/aiops" seed --target "$copy_project" --core "$repo_root" --adapter codex --mode copy --no-tool-extras >/dev/null
+if grep -Eq '^/\.ai$' "$copy_project/.gitignore"; then
+  printf '%s\n' "copy-mode .ai should not be ignored" >&2
+  exit 1
+fi
+
 "$repo_root/bin/aiops" doctor --target "$tmpdir" --strict >/tmp/aiops-e2e-seed-doctor.out
 
 printf '%s\n' "ok: seed both and doctor strict"

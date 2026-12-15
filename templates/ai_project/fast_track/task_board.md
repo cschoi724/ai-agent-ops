@@ -25,7 +25,7 @@
 
 | Team | 활성 Task | 병렬 정책 | 다음 조치 |
 |---|---:|---|---|
-| {{TEAM_NAME}} | 0 | `single_active_task` | {{NEXT_ACTION}} |
+| {{TEAM_NAME}} | 0 | `parallel_with_locks` | {{NEXT_ACTION}} |
 
 ## Recent Activity
 

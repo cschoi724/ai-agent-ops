@@ -549,6 +549,13 @@ class TaskLifecycle
   end
 
   def validate_dependencies
+    # Dependencies gate starting work only (runtime/task_queue.md: a Task
+    # runs when its depends_on are done). Scoping and approving a Task
+    # while an earlier one is still open is allowed, so an ordered set of
+    # Tasks can be scoped and approved together.
+    if @to != "in_progress"
+      return check("dependencies", true, "dependencies are checked when work starts")
+    end
     Array(@task["depends_on"]).each do |dependency_id|
       path = Dir.glob(File.join(@target, ".ai_project", "tasks", "**", "#{dependency_id}*.md")).sort.first
       raise LifecycleError, "dependency Task missing: #{dependency_id}" unless path
@@ -632,9 +639,14 @@ class TaskLifecycle
     raise LifecycleError, "canonical status ref cannot be resolved: #{ref}#{error.empty? ? '' : "; run aiops sync-status"}" unless status.success?
     @status_ref = ref
     @status_ref_sha = sha.strip
-    task_sha = @task["status_ref_sha"].to_s
-    if !task_sha.empty? && task_sha != @status_ref_sha
-      raise LifecycleError, "Task status_ref_sha is stale; run aiops sync-status and reload Task state"
+    task_sha = @task["status_ref_sha"].to_s.strip
+    stale_task_ref = !task_sha.empty? && !same_commit?(task_sha, @status_ref_sha)
+    # A newer canonical commit that leaves this Task's file alone (another
+    # team's records, a feedback note) does not make the local Task stale.
+    # When the Task file did change there, its canonical status must still
+    # match the local one. The transition then records the current SHA.
+    if stale_task_ref && task_file_changed_since?(task_sha)
+      validate_canonical_task_state
     end
 
     runtime = File.join(@target, ".ai_project", ".runtime", "status_ref")
@@ -646,6 +658,23 @@ class TaskLifecycle
     end
     validate_canonical_task_state if task_sha.empty?
     check("canonical", true, "#{ref} @ #{@status_ref_sha[0, 12]} is current")
+  end
+
+  def same_commit?(recorded, current)
+    return true if recorded == current
+    sha, _error, status = Open3.capture3("git", "-C", @target, "rev-parse", "--verify", "--quiet", "#{recorded}^{commit}")
+    status.success? && sha.strip == current
+  end
+
+  # True when the Task's file changed between the recorded canonical
+  # commit and the current one, or when that cannot be told (an unknown
+  # recorded commit), so the caller falls back to comparing statuses.
+  def task_file_changed_since?(recorded)
+    output, _error, status = Open3.capture3(
+      "git", "-C", @target, "diff", "--name-only", "--no-renames", recorded, @status_ref_sha, "--", ".ai_project/tasks"
+    )
+    return true unless status.success?
+    output.lines.map(&:strip).any? { |path| File.basename(path).start_with?(@task_id) && path.end_with?(".md") }
   end
 
   def validate_canonical_task_state
