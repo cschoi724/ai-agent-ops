@@ -250,6 +250,7 @@ v0.23.0: v0.17.x(PR A~D #67~#70, 보안 보강 #71, Registry 보호 완화 #74, 
 ## 10. 새 세션 시작 절차 (Agent용)
 
 1. 이 문서를 읽는다. (`CLAUDE.md` / `AGENTS.md` 가 여기로 안내한다.)
+   레포 옆에 `../ai-agent-ops-dev/`가 있으면 그 `README.md`도 읽는다(관리자 전용 비공개 맥락: 현재 상태, 원칙, 결정, 고찰).
 2. `git status`, `git log --oneline -5`, `git fetch && git status -sb` 로 현재 위치 확인.
 3. `cat VERSION`, `CHANGELOG.md` 의 `Unreleased`, `gh pr list -R cschoi724/ai-agent-ops` 로 진행 중 작업 확인.
 4. `GH_TOKEN="$(gh auth token --user cschoi724)" sh scripts/feedback_inbox.sh`로 열린 aiops 피드백 이슈를 확인하고 사용자에게 건수와 제목을 알린다(§7.1).
