@@ -148,7 +148,7 @@ odd_title='[작업] 정리: 항목 A, "B" #2'
   printf '%s\n' "task create failed on a title with YAML-special text" >&2
   exit 1
 }
-stored_title="$(ruby -ryaml -rdate -e 'text = File.read(ARGV[0]); print YAML.safe_load(text.split(/^---\s*$/)[1], [Date])["title"]' "$tmpdir/.ai_project/tasks/active/T-20260727-002.md")"
+stored_title="$(ruby -ryaml -rdate -e 'text = File.read(ARGV[0]); print YAML.safe_load(text.split(/^---\s*$/)[1], permitted_classes: [Date])["title"]' "$tmpdir/.ai_project/tasks/active/T-20260727-002.md")"
 [ "$stored_title" = "$odd_title" ] || {
   printf 'stored title differs: %s\n' "$stored_title" >&2
   exit 1
