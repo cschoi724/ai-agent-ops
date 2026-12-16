@@ -174,7 +174,8 @@ tasks.each { |task| task_counts_by_status[task["status"] || "unknown"] += 1 }
 active_tasks = tasks.select { |task| !%w[done cancelled].include?(task["status"].to_s) }
 # Finished Tasks clear target_role on purpose; only open Tasks need one.
 missing_task_metadata = tasks.select { |task| task["status"].to_s.empty? || task["workflow"].to_s.empty? || (task["target_role"].to_s.empty? && !%w[done cancelled archived].include?(task["status"].to_s)) }
-tasks_missing_status_ref = active_tasks.select { |task| task["status_ref_sha"].to_s.empty? }
+# Tasks record status_ref_sha only when a canonical status ref is set.
+tasks_missing_status_ref = status_ref ? active_tasks.select { |task| task["status_ref_sha"].to_s.empty? } : []
 
 if tasks.empty?
   add.call("ok", "task_board_empty", "no tasks registered yet")
@@ -201,6 +202,11 @@ if status_ref
   elsif active_tasks.any?
     add.call("warn", "task_status_ref_missing", "#{tasks_missing_status_ref.length} active task(s) missing status_ref_sha")
   end
+elsif Dir.exist?(project_dir) && !git_inside
+  # policies/shared_status_policy.md §3: an operations root that is not a
+  # Git repository leaves canonical_status_ref empty, and every session
+  # reads the one .ai_project directly.
+  add.call("ok", "canonical_status_ref_not_needed", "operations root is not a Git repository; the local .ai_project is the shared status")
 elsif Dir.exist?(project_dir)
   add.call("warn", "canonical_status_ref_unresolved", "canonical_status_ref unresolved; recommended for multi-worktree projects")
 end
@@ -260,7 +266,9 @@ task_work =
   end
 
 multi_agent =
-  if !status_ref
+  if !status_ref && !git_inside
+    "ready"
+  elsif !status_ref
     "needs_canonical_status_ref"
   elsif status_ref_state == "recorded_current"
     "ready"
@@ -285,7 +293,7 @@ next_steps = []
 next_steps << "run aiops seed --adapter both" if checks.any? { |check| check["code"] == "core_missing" }
 next_steps << "run AI Ops bootstrap before task work" if checks.any? { |check| check["code"] == "project_config_missing" }
 next_steps << "run aiops migrate --plan" if migration == "migration_needed"
-next_steps << "set canonical_status_ref for multi-worktree projects" if status_ref.nil? && Dir.exist?(project_dir)
+next_steps << "set canonical_status_ref for multi-worktree projects" if status_ref.nil? && git_inside && Dir.exist?(project_dir)
 next_steps << "run aiops sync-status --target #{target}" if %w[not_recorded recorded_stale].include?(status_ref_state)
 next_steps << "run aiops validate project --target #{target} --strict" if checks.any? { |check| check["level"] != "ok" }
 next_steps.uniq!

@@ -60,7 +60,7 @@ ruby -rjson -e '
     "team_pattern" => %w[single_team functional_teams platform_teams cross_functional custom],
     "workflow_policy" => %w[standard_vnext skip_scoped_for_simple_tasks custom],
     "ownership_model" => %w[path_only path_plus_domain document_ownership strict_parallel_control custom],
-    "coordination" => %w[single_active_task parallel_with_locks team_board_coordination custom],
+    "coordination" => %w[parallel_with_locks team_board_coordination custom],
     "board_model" => %w[project_board_only project_plus_team_board custom_views],
     "branch_pr" => %w[pending_decision simple_safe branch_per_task pr_required custom],
     "knowledge_mode" => %w[minimal indexed context_packs external_source_of_truth custom]

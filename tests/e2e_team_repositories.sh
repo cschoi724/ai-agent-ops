@@ -198,4 +198,20 @@ if "$aiops" task close T-20261210-010 --target "$root2" --check > "$tmpdir/notre
 fi
 grep -q 'team repository is not its own Git repository' "$tmpdir/notrepo.out" || { cat "$tmpdir/notrepo.out" >&2; fail "the error should name the team repository"; }
 
+# A non-Git operations root reads its one .ai_project directly, so health
+# and status-ref do not ask for canonical_status_ref.
+"$repo_root/bin/aiops" project health --target "$tmpdir/ops" --json >"$tmpdir/ops-health.json"
+grep -q '"canonical_status_ref_not_needed"' "$tmpdir/ops-health.json" || {
+  printf '%s\n' "non-Git operations root should not need canonical_status_ref" >&2
+  exit 1
+}
+if grep -q '"canonical_status_ref_unresolved"\|"needs_canonical_status_ref"' "$tmpdir/ops-health.json"; then
+  printf '%s\n' "non-Git operations root should not warn about canonical_status_ref" >&2
+  exit 1
+fi
+"$repo_root/bin/aiops" status-ref --target "$tmpdir/ops" | grep -q 'canonical_status_ref: not_needed' || {
+  printf '%s\n' "status-ref should say canonical_status_ref is not needed" >&2
+  exit 1
+}
+
 printf '%s\n' "ok: team repositories"

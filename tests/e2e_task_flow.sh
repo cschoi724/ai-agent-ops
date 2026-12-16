@@ -130,4 +130,28 @@ grep -q 'status: done' "$tmpdir/.ai_project/tasks/active/T-20260727-001.md" || {
   exit 1
 }
 
+# Titles with YAML-special text (": ", "#", a leading "[", quotes) are
+# stored as given instead of breaking the Task file.
+odd_title='[작업] 정리: 항목 A, "B" #2'
+"$repo_root/bin/aiops" task create \
+  --target "$tmpdir" \
+  --id T-20260727-002 \
+  --title "$odd_title" \
+  --workflow feature \
+  --role "Lead Role" \
+  --capability planning \
+  --allowed-path src/ \
+  --source-of-truth .ai_project/source_of_truth.md \
+  --created-by "Lead Agent" \
+  >"$tmpdir/odd-title.out" 2>&1 || {
+  cat "$tmpdir/odd-title.out" >&2
+  printf '%s\n' "task create failed on a title with YAML-special text" >&2
+  exit 1
+}
+stored_title="$(ruby -ryaml -rdate -e 'text = File.read(ARGV[0]); print YAML.safe_load(text.split(/^---\s*$/)[1], permitted_classes: [Date])["title"]' "$tmpdir/.ai_project/tasks/active/T-20260727-002.md")"
+[ "$stored_title" = "$odd_title" ] || {
+  printf 'stored title differs: %s\n' "$stored_title" >&2
+  exit 1
+}
+
 printf '%s\n' "ok: task flow"

@@ -139,6 +139,35 @@ git clone "$remote" "$integrator" >/dev/null 2>&1
 git -C "$integrator" checkout develop >/dev/null 2>&1
 git -C "$integrator" config user.email "aiops@example.test"
 git -C "$integrator" config user.name "AI Ops Test"
+
+# A canonical commit that does not touch this Task (another team's notes)
+# must not block it; the transition records the newer SHA.
+mkdir -p "$integrator/.ai_project/ops_feedback"
+printf 'note\n' > "$integrator/.ai_project/ops_feedback/FB-20260805-001.md"
+git -C "$integrator" add .ai_project/ops_feedback >/dev/null
+git -C "$integrator" commit -m "unrelated operating record" >/dev/null
+git -C "$integrator" push origin develop >/dev/null 2>&1
+git -C "$project" fetch origin develop >/dev/null 2>&1
+"$repo_root/bin/aiops" sync-status --target "$project" >/dev/null
+"$repo_root/bin/aiops" task transition T-20260805-004 \
+  --target "$project" \
+  --to blocked \
+  --role "Execution Role" \
+  --blocker "unrelated commit check" \
+  --next-decision "resume after check" \
+  --by "Dev Agent" \
+  >"$tmpdir/unrelated-commit.out" 2>&1 || {
+  cat "$tmpdir/unrelated-commit.out" >&2
+  printf '%s\n' "an unrelated canonical commit should not block the Task" >&2
+  exit 1
+}
+new_sha="$(git -C "$project" rev-parse origin/develop)"
+grep -q "^status_ref_sha: ['\"]*$new_sha" "$task_file" || {
+  printf '%s\n' "transition did not record the newer canonical SHA" >&2
+  exit 1
+}
+set_status "$task_file" in_progress "Dev Agent" "Execution Role" "Dev Agent"
+
 perl -0pi -e 's/status: approved/status: done/' "$integrator/.ai_project/tasks/active/T-20260805-004.md"
 git -C "$integrator" add .ai_project/tasks/active/T-20260805-004.md >/dev/null
 git -C "$integrator" commit -m "advance canonical task state" >/dev/null
@@ -156,7 +185,7 @@ if "$repo_root/bin/aiops" task transition T-20260805-004 \
   exit 1
 fi
 
-grep -q 'local task status_ref_sha is stale against canonical_status_ref' /tmp/aiops-e2e-transition-guard-stale-sha.out || {
+grep -q 'local task state is stale against canonical_status_ref' /tmp/aiops-e2e-transition-guard-stale-sha.out || {
   printf '%s\n' "stale sha guard error missing" >&2
   exit 1
 }

@@ -730,10 +730,17 @@ fi
 "$repo_root/bin/aiops" risks --target "$empty_project" --color never >/tmp/aiops-e2e-user-risks-empty.out
 "$repo_root/bin/aiops" release --target "$empty_project" --color never >/tmp/aiops-e2e-user-release-empty.out
 cat /tmp/aiops-e2e-user-status-empty.out /tmp/aiops-e2e-user-risks-empty.out /tmp/aiops-e2e-user-release-empty.out >/tmp/aiops-e2e-user-empty-combined.out
-grep -q '공용 기준 설정 필요' /tmp/aiops-e2e-user-empty-combined.out || {
-  printf '%s\n' "empty user output canonical status label missing" >&2
+# The empty project is not a Git repository, so it needs no canonical
+# status ref (policies/shared_status_policy.md §3).
+if grep -q '공용 기준 설정 필요' /tmp/aiops-e2e-user-empty-combined.out; then
+  printf '%s\n' "non-Git project should not ask for a canonical status ref" >&2
   exit 1
-}
+fi
+"$repo_root/bin/aiops" project health --target "$empty_project" --json >"$tmpdir/empty-health.json"
+if grep -q '"canonical_status_ref_unresolved"' "$tmpdir/empty-health.json"; then
+  printf '%s\n' "non-Git project health should not warn about canonical_status_ref" >&2
+  exit 1
+fi
 grep -q '설정 필요' /tmp/aiops-e2e-user-empty-combined.out || {
   printf '%s\n' "empty user output not configured label missing" >&2
   exit 1

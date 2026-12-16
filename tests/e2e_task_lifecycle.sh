@@ -263,6 +263,15 @@ if "$repo_root/bin/aiops" task accept T-20260813-004 --target "$project" --check
   exit 1
 fi
 grep -q 'dependency T-20260813-005 is not complete' "$tmpdir/dependency.out"
+# Dependencies gate starting work only: a Task whose dependency is still
+# running can be scoped (and approved) ahead.
+write_task T-20260813-014 proposed "Lead Agent" "Lead Role" .ai_project/source_of_truth.md T-20260813-005
+"$repo_root/bin/aiops" task advance T-20260813-014 --target "$project" --check >"$tmpdir/dependency-scope.out" 2>&1 || {
+  cat "$tmpdir/dependency-scope.out" >&2
+  printf '%s\n' "an open dependency should not block scoping" >&2
+  exit 1
+}
+rm -f "$project/.ai_project/tasks/active/T-20260813-014.md"
 rm -f "$project/.ai_project/tasks/active/T-20260813-003.md" "$project/.ai_project/tasks/active/T-20260813-005.md"
 
 write_task T-20260813-006 approved "Dev Agent" "Execution Role" .ai_project/source_of_truth.md
@@ -426,6 +435,31 @@ grep -q 'recorded canonical status is stale' "$tmpdir/stale-canonical.out"
 "$repo_root/bin/aiops" task advance T-20260813-008 \
   --target "$canonical" --next-agent "QA Agent" --check --json >"$tmpdir/current-canonical.json"
 "$repo_root/bin/aiops" validate task-transition-plan "$tmpdir/current-canonical.json" >/dev/null
+
+# The Task recorded the canonical commit before the unrelated change; that
+# change does not touch the Task, so the Task is not stale. A short hash of
+# the current commit counts as the same commit.
+git -C "$canonical" merge --ff-only origin/main >/dev/null 2>&1
+older_sha="$(git -C "$canonical" rev-parse origin/main)"
+mkdir -p "$integrator/.ai_project/ops_feedback"
+printf 'note\n' > "$integrator/.ai_project/ops_feedback/FB-20260813-001.md"
+git -C "$integrator" add .ai_project/ops_feedback
+git -C "$integrator" commit -m "unrelated operating record" >/dev/null
+git -C "$integrator" push origin main >/dev/null 2>&1
+git -C "$canonical" fetch origin main >/dev/null 2>&1
+"$repo_root/bin/aiops" sync-status --target "$canonical" >/dev/null
+task_008="$canonical/.ai_project/tasks/active/T-20260813-008.md"
+perl -0pi -e "s/^status_ref_sha:.*\$/status_ref_sha: $older_sha/m" "$task_008"
+"$repo_root/bin/aiops" task advance T-20260813-008 \
+  --target "$canonical" --next-agent "QA Agent" --check >"$tmpdir/unrelated-canonical.out" 2>&1 || {
+  cat "$tmpdir/unrelated-canonical.out" >&2
+  printf '%s\n' "an unrelated canonical commit should not block task advance" >&2
+  exit 1
+}
+short_sha="$(git -C "$canonical" rev-parse --short origin/main)"
+perl -0pi -e "s/^status_ref_sha:.*\$/status_ref_sha: '$short_sha'/m" "$task_008"
+"$repo_root/bin/aiops" task advance T-20260813-008 \
+  --target "$canonical" --next-agent "QA Agent" --check >/dev/null
 
 perl -0pi -e 's/status: in_progress/status: approved/' "$integrator/.ai_project/tasks/active/T-20260813-008.md"
 git -C "$integrator" add .ai_project/tasks/active/T-20260813-008.md

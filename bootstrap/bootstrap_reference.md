@@ -116,7 +116,7 @@ team_pattern: single_team
 roles: Direction Role, Lead Role, Ops Governance Role
 workflow: skip_scoped_for_simple_tasks
 ownership: path_plus_domain
-coordination: single_active_task
+coordination: parallel_with_locks
 board: project_board_only
 branch_pr: pending_decision
 release_role: inactive
@@ -774,7 +774,7 @@ custom
 Coordination 선택 후보:
 
 ```text
-single_active_task
+parallel_with_locks
 parallel_with_dependencies
 parallel_by_ownership
 lead_coordinated_parallel
@@ -805,7 +805,7 @@ blocked_resolution_owner:
 
 | 옵션 | 의미 | 선택하면 달라지는 점 | 권장 상황 |
 |---|---|---|---|
-| `single_active_task` | 한 번에 하나의 핵심 Task만 진행한다 | 가장 단순하고 충돌 가능성이 낮지만 병렬성이 없다 | solo_light, 초기 기획, 작은 프로젝트 |
+| `parallel_with_locks` | 기본값. 경로(`allowed_paths`)가 겹치지 않으면 병렬로 진행한다 | 겹치는 Task는 시작 때 막힌다. 동시에 몇 개를 할지는 Owner가 승인으로 조절한다 | 대부분의 프로젝트 |
 | `parallel_with_dependencies` | 선행/후행 관계가 명확한 Task만 병렬 허용 | `depends_on`, `blocks` 기록이 중요해진다 | 여러 작업을 나누되 순서가 중요한 경우 |
 | `parallel_by_ownership` | ownership이 겹치지 않으면 병렬 허용 | Team/path/domain 경계가 명확해야 한다 | 플랫폼/기능별 병렬 개발 |
 | `lead_coordinated_parallel` | Lead Role이 병렬 가능 여부를 매번 판단한다 | 유연하지만 Lead의 scope 판단 부담이 커진다 | 복잡한 협업, multi-team, cross-team 변경 |
@@ -815,8 +815,8 @@ blocked_resolution_owner:
 
 - 코드 경로만으로 책임을 나눌 수 있는지, 기능 도메인까지 봐야 하는지 확인한다.
 - 문서가 의사결정 기준이면 `document_ownership` 또는 `path_plus_domain`에 문서 ownership을 포함한다.
-- 초보자나 작은 프로젝트에는 `path_plus_domain` + `single_active_task`를 기본 후보로 제안한다.
-- 병렬 작업을 원하면 dependency와 ownership 기록 부담이 늘어난다고 설명한다.
+- 기본 후보는 `path_plus_domain` + `parallel_with_locks`다. 진행 중 Task 수는 제한하지 않는다.
+- 순서가 있는 일은 `depends_on`으로 적으면 된다고 설명한다.
 
 ## 16. Phase 9: Board Configuration
 
@@ -1385,14 +1385,14 @@ Ownership 선택지는 아래입니다.
 - custom: 기존 owner/CODEOWNERS/조직 규칙을 따릅니다.
 
 Coordination 선택지는 아래입니다.
-- single_active_task: 한 번에 하나의 핵심 Task만 진행합니다. 가장 단순하고 안전합니다.
+- parallel_with_locks: 기본값입니다. 작업 경로가 겹치지 않으면 여러 Task를 함께 진행합니다.
 - parallel_with_dependencies: depends_on/blocks가 명확한 Task만 병렬 허용합니다.
 - parallel_by_ownership: ownership이 겹치지 않으면 병렬 허용합니다.
 - lead_coordinated_parallel: Lead Role이 병렬 가능 여부를 매번 판단합니다.
 - custom: 기존 PM/issue/PR 프로세스를 따릅니다.
 
-추천은 초기 프로젝트라면 path_plus_domain + single_active_task입니다.
-병렬 작업을 바로 허용할까요, 아니면 먼저 단일 작업 흐름으로 시작할까요?
+추천은 path_plus_domain + parallel_with_locks입니다.
+동시에 몇 개를 진행할지는 Task를 승인하면서 조절하면 됩니다. 이대로 갈까요?
 ```
 
 ### 26.6 Board / Source of Truth
