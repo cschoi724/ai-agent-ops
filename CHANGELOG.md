@@ -10,6 +10,8 @@
 
 ## Unreleased
 
+## 0.23.2 - 2026-12-16
+
 ### Fixed
 
 - `aiops feedback send` no longer picks a GitHub account silently. It sends with `--gh-user`, then `AIOPS_FEEDBACK_GH_USER`, then the user setting from `aiops feedback config`, then the only gh login. When gh has several logins and none is chosen, it stops before sending and lists them. The preview and the send both show which account is used. Before, an issue could go out under whichever gh account happened to be active (for example a work account).
