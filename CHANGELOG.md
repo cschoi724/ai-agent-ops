@@ -10,6 +10,8 @@
 
 ## Unreleased
 
+## 0.23.1 - 2026-12-16
+
 ### Fixed
 
 - A canonical commit that does not touch a Task (another team's records, a feedback note) no longer makes that Task's `status_ref_sha` stale and blocks `aiops task accept` / `advance` / `transition`. Only when the Task's own file changed in the canonical ref is its status compared, and a short hash of the current commit counts as the same commit. Before, any newer commit blocked every running Task, and `aiops sync-status` did not clear it.
