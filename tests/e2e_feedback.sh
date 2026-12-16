@@ -8,6 +8,10 @@ repo_root="$(CDPATH= cd "$(dirname "$0")/.." && pwd)"
 aiops="$repo_root/bin/aiops"
 tmpdir="$(mktemp -d /tmp/aiops-e2e-feedback.XXXXXX)"
 trap '[ -n "${KEEP:-}" ] || rm -rf "$tmpdir"' EXIT INT TERM
+# Keep the user's own aiops config and gh account choice out of the test.
+XDG_CONFIG_HOME="$tmpdir/config"
+export XDG_CONFIG_HOME
+unset AIOPS_FEEDBACK_GH_USER || true
 
 fail() {
   printf 'FAIL: %s\n' "$1" >&2
@@ -120,5 +124,65 @@ printf '#!/usr/bin/env sh\nexit 1\n' > "$tmpdir/bin/gh"
 PATH="$tmpdir/bin:$PATH" "$aiops" feedback send "FB-$today-003" --target "$project" --yes > "$tmpdir/link.out" 2>&1
 grep -q 'https://github.com/cschoi724/ai-agent-ops/issues/new?title=%5Baiops-feedback%5D' "$tmpdir/link.out" || { cat "$tmpdir/link.out" >&2; fail "a failed gh should print the issue link"; }
 grep -q '^issue_url:$' "$project/.ai_project/ops_feedback/FB-$today-003.md" || fail "a link is not a sent issue"
+
+# 7. Choosing the GitHub account. Several gh logins without a choice stop the
+#    send; --gh-user, AIOPS_FEEDBACK_GH_USER, and the user config pick one.
+cat > "$tmpdir/bin/gh" <<'GH'
+#!/usr/bin/env sh
+if [ "$1" = auth ] && [ "$2" = status ]; then
+  for login in $GH_ACCOUNTS; do echo "  ✓ Logged in to github.com account $login (keyring)"; done
+  exit 0
+fi
+if [ "$1" = auth ] && [ "$2" = token ]; then echo "token-$4"; exit 0; fi
+echo "token=${GH_TOKEN:-default}" > "$GH_LOG"
+echo "https://github.com/example/ai-agent-ops/issues/77"
+GH
+chmod +x "$tmpdir/bin/gh"
+new_record() {
+  "$aiops" feedback new --target "$project" --title "account $1" --happened "the guide is confusing" | sed -n 's/^created: .*\(FB-[0-9]*-[0-9]*\)\.md$/\1/p'
+}
+run_gh() {
+  PATH="$tmpdir/bin:$PATH" GH_LOG="$tmpdir/gh7.log" AIOPS_FEEDBACK_REPO=example/ai-agent-ops "$@"
+}
+rm -f "$tmpdir/gh7.log"
+
+fid="$(new_record many)"
+[ -n "$fid" ] || fail "new should print the record id"
+GH_ACCOUNTS="work-acct home-acct" run_gh "$aiops" feedback send "$fid" --target "$project" > "$tmpdir/acct-preview.out"
+grep -q '보낼 계정: 정해지지 않음.*work-acct, home-acct' "$tmpdir/acct-preview.out" || { cat "$tmpdir/acct-preview.out" >&2; fail "the preview should say the account is not chosen"; }
+if GH_ACCOUNTS="work-acct home-acct" run_gh "$aiops" feedback send "$fid" --target "$project" --yes > "$tmpdir/acct-stop.out" 2>&1; then
+  fail "several gh logins without a choice should stop the send"
+fi
+grep -q 'choose the GitHub account' "$tmpdir/acct-stop.out" || { cat "$tmpdir/acct-stop.out" >&2; fail "the stop should say to choose the account"; }
+grep -q 'aiops feedback config --gh-user' "$tmpdir/acct-stop.out" || fail "the stop should show how to choose"
+[ ! -f "$tmpdir/gh7.log" ] || fail "nothing should be sent without a chosen account"
+grep -q '^issue_url:$' "$project/.ai_project/ops_feedback/$fid.md" || fail "a stopped send is not sent"
+
+GH_ACCOUNTS="work-acct home-acct" run_gh "$aiops" feedback send "$fid" --target "$project" --yes --gh-user home-acct > "$tmpdir/acct-flag.out"
+grep -qx 'token=token-home-acct' "$tmpdir/gh7.log" || { cat "$tmpdir/gh7.log" >&2; fail "--gh-user should send with that account"; }
+grep -q '보낼 계정: home-acct (--gh-user)' "$tmpdir/acct-flag.out" || { cat "$tmpdir/acct-flag.out" >&2; fail "send should show the account"; }
+
+"$aiops" feedback config --gh-user home-acct > "$tmpdir/config-set.out"
+grep -q '"feedback_gh_user": "home-acct"' "$XDG_CONFIG_HOME/aiops/config.json" || fail "config should save the account"
+"$aiops" feedback config | grep -q '^feedback_gh_user: home-acct$' || fail "config should show the saved account"
+fid="$(new_record saved)"
+GH_ACCOUNTS="work-acct home-acct" run_gh "$aiops" feedback send "$fid" --target "$project" --yes > "$tmpdir/acct-config.out"
+grep -qx 'token=token-home-acct' "$tmpdir/gh7.log" || fail "the saved account should be used"
+grep -q "보낼 계정: home-acct ($XDG_CONFIG_HOME/aiops/config.json)" "$tmpdir/acct-config.out" || { cat "$tmpdir/acct-config.out" >&2; fail "send should say the account came from the config"; }
+
+fid="$(new_record env)"
+GH_ACCOUNTS="work-acct home-acct" run_gh env AIOPS_FEEDBACK_GH_USER=work-acct "$aiops" feedback send "$fid" --target "$project" --yes > /dev/null
+grep -qx 'token=token-work-acct' "$tmpdir/gh7.log" || fail "AIOPS_FEEDBACK_GH_USER should come before the config"
+
+"$aiops" feedback config --clear > /dev/null
+"$aiops" feedback config | grep -q '^feedback_gh_user: (없음)$' || fail "--clear should remove the account"
+if "$aiops" feedback config --gh-user "bad name" > /dev/null 2>&1; then
+  fail "a login with spaces should be refused"
+fi
+
+fid="$(new_record single)"
+GH_ACCOUNTS="only-acct" run_gh "$aiops" feedback send "$fid" --target "$project" --yes > "$tmpdir/acct-single.out"
+grep -qx 'token=default' "$tmpdir/gh7.log" || fail "a single gh login should send with gh's own account"
+grep -q '보낼 계정: only-acct (gh 로그인 계정)' "$tmpdir/acct-single.out" || { cat "$tmpdir/acct-single.out" >&2; fail "send should show the single account"; }
 
 printf '%s\n' "ok: feedback"

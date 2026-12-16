@@ -311,6 +311,57 @@ module OpsFeedback
     { "GH_TOKEN" => token.strip }
   end
 
+  # User-level settings shared by every project on this machine (not inside a
+  # project, so a project agent and a re-seed never change them).
+  def config_path
+    base = ENV["XDG_CONFIG_HOME"].to_s.empty? ? File.join(Dir.home, ".config") : ENV["XDG_CONFIG_HOME"]
+    File.join(base, "aiops", "config.json")
+  end
+
+  def read_config
+    path = config_path
+    return {} unless File.file?(path)
+
+    data = JSON.parse(File.read(path))
+    data.is_a?(Hash) ? data : {}
+  rescue JSON::ParserError
+    raise Error, "#{path} is not valid JSON"
+  end
+
+  def write_config(data)
+    path = config_path
+    FileUtils.mkdir_p(File.dirname(path))
+    File.write(path, JSON.pretty_generate(data) + "\n")
+    path
+  end
+
+  # GitHub accounts gh is logged in to on github.com. Empty when gh cannot say.
+  def gh_accounts
+    out, err, _status = Open3.capture3("gh", "auth", "status", "--hostname", "github.com")
+    (out + err).scan(/Logged in to github\.com (?:account|as) ([A-Za-z0-9-]+)/).flatten.uniq
+  rescue SystemCallError
+    []
+  end
+
+  # Which account sends the issue: --gh-user, then AIOPS_FEEDBACK_GH_USER, then
+  # the user config. With none set, a single gh login is used; several logins
+  # stop the send so an issue never goes out under an unintended account.
+  # Returns [login or nil, source, accounts].
+  def resolve_gh_user(flag)
+    return [flag, "--gh-user", nil] unless flag.to_s.empty?
+
+    env = ENV["AIOPS_FEEDBACK_GH_USER"].to_s
+    return [env, "AIOPS_FEEDBACK_GH_USER", nil] unless env.empty?
+
+    saved = read_config["feedback_gh_user"].to_s
+    return [saved, config_path, nil] unless saved.empty?
+
+    accounts = gh_available? ? gh_accounts : []
+    return [accounts.first, "gh 로그인 계정", accounts] if accounts.length == 1
+
+    [nil, nil, accounts]
+  end
+
   def gh_available?
     ENV["PATH"].to_s.split(File::PATH_SEPARATOR).any? { |dir| File.executable?(File.join(dir, "gh")) }
   end
@@ -332,8 +383,9 @@ module OpsFeedback
       case @action
       when "new" then run_new
       when "send" then run_send
+      when "config" then run_config
       else
-        raise Error, "usage: aiops feedback new|send (see aiops help feedback)"
+        raise Error, "usage: aiops feedback new|send|config (see aiops help feedback)"
       end
       0
     rescue Error, OptionParser::ParseError => e
@@ -367,9 +419,36 @@ module OpsFeedback
       puts "  Owner가 보내라고 하면: aiops feedback send #{id} --yes"
     end
 
+    def run_config
+      gh_user = nil
+      clear = false
+      OptionParser.new do |opts|
+        opts.banner = "usage: aiops feedback config [--gh-user LOGIN | --clear]"
+        opts.on("--gh-user LOGIN") { |value| gh_user = value }
+        opts.on("--clear") { clear = true }
+      end.parse!(@argv)
+      raise Error, "usage: aiops feedback config [--gh-user LOGIN | --clear]" unless @argv.empty?
+      raise Error, "--gh-user and --clear cannot be used together" if gh_user && clear
+      raise Error, "--gh-user needs a GitHub login" if gh_user && gh_user !~ /\A[A-Za-z0-9-]+\z/
+
+      if gh_user || clear
+        data = OpsFeedback.read_config
+        clear ? data.delete("feedback_gh_user") : data["feedback_gh_user"] = gh_user
+        path = OpsFeedback.write_config(data)
+        puts clear ? "cleared: feedback_gh_user (#{path})" : "saved: feedback_gh_user = #{gh_user} (#{path})"
+        return
+      end
+
+      saved = OpsFeedback.read_config["feedback_gh_user"].to_s
+      puts "config: #{OpsFeedback.config_path}"
+      puts "feedback_gh_user: #{saved.empty? ? '(없음)' : saved}"
+      env = ENV["AIOPS_FEEDBACK_GH_USER"].to_s
+      puts "AIOPS_FEEDBACK_GH_USER: #{env} (설정 파일보다 먼저 씀)" unless env.empty?
+    end
+
     def run_send
       yes = false
-      gh_user = ENV["AIOPS_FEEDBACK_GH_USER"].to_s.empty? ? nil : ENV["AIOPS_FEEDBACK_GH_USER"]
+      gh_user = nil
       repo = ENV["AIOPS_FEEDBACK_REPO"].to_s.empty? ? DEFAULT_REPO : ENV["AIOPS_FEEDBACK_REPO"]
       OptionParser.new do |opts|
         opts.banner = "usage: aiops feedback send FB-ID [--yes] [--hide WORD]... [--gh-user LOGIN] [--target DIR]"
@@ -394,8 +473,10 @@ module OpsFeedback
         raise Error, "feedback check failed"
       end
       title, issue_body = OpsFeedback.issue(target, data, body, @hide)
+      account, source, accounts = OpsFeedback.resolve_gh_user(gh_user)
       unless yes
         puts "보낼 곳: https://github.com/#{repo}/issues (공개)"
+        puts account_line(account, source, accounts)
         puts "제목: #{title}"
         puts "----- 본문 (가린 뒤) -----"
         puts issue_body
@@ -404,7 +485,21 @@ module OpsFeedback
         return
       end
 
-      send_issue(path, id, repo, title, issue_body, gh_user)
+      if account.nil? && accounts.length > 1
+        warn account_line(account, source, accounts)
+        raise Error, "feedback not sent: choose the GitHub account"
+      end
+      puts "보낼 계정: #{account} (#{source})" if account
+      send_issue(path, id, repo, title, issue_body, source == "gh 로그인 계정" ? nil : account)
+    end
+
+    def account_line(account, source, accounts)
+      return "보낼 계정: #{account} (#{source})" if account
+      return "보낼 계정: gh 기본 계정 (gh 로그인을 확인하지 못함)" if accounts.empty?
+
+      ["보낼 계정: 정해지지 않음. gh에 로그인된 계정이 여럿입니다: #{accounts.join(', ')}",
+       "  Owner에게 어느 계정으로 보낼지 물어본 뒤 --gh-user LOGIN 을 붙이거나,",
+       "  Owner가 aiops feedback config --gh-user LOGIN 으로 한 번 정해 둡니다."].join("\n")
     end
 
     def send_issue(path, id, repo, title, body, gh_user)
