@@ -1,7 +1,7 @@
 class AiAgentOps < Formula
   desc "AI agent operating harness for role-based project workflows"
   homepage "https://github.com/cschoi724/ai-agent-ops"
-  url "https://github.com/cschoi724/ai-agent-ops/archive/refs/tags/v0.23.1.tar.gz"
+  url "https://github.com/cschoi724/ai-agent-ops/archive/refs/tags/v0.23.2.tar.gz"
   sha256 "baf5ece98a558e8364a08c7147de6d79a1910a8766562a3b1ea866a4703602ee"
 
   # The runtime and the guard hook need ruby (stdlib only, 2.6 or newer).
