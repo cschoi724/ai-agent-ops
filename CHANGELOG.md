@@ -10,6 +10,14 @@
 
 ## Unreleased
 
+### Fixed
+
+- `aiops feedback send` no longer picks a GitHub account silently. It sends with `--gh-user`, then `AIOPS_FEEDBACK_GH_USER`, then the user setting from `aiops feedback config`, then the only gh login. When gh has several logins and none is chosen, it stops before sending and lists them. The preview and the send both show which account is used. Before, an issue could go out under whichever gh account happened to be active (for example a work account).
+
+### Added
+
+- `aiops feedback config [--gh-user LOGIN | --clear]` saves the feedback account once per machine in `$XDG_CONFIG_HOME/aiops/config.json` (default `~/.config/aiops/config.json`), so every project and agent session uses it without shell setup. Setting or clearing it is Owner-only in the guard.
+
 ## 0.23.1 - 2026-12-16
 
 ### Fixed

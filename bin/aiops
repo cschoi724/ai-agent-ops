@@ -90,6 +90,7 @@ Usage:
   aiops history lint [--target DIR]
   aiops feedback new --title TEXT [--kind bug|confusing|request|other] [--by AGENT] [--happened TEXT] [--steps TEXT] [--expected TEXT] [--cause TEXT] [--workaround TEXT] [--target DIR]
   aiops feedback send FB-ID [--yes] [--hide WORD]... [--gh-user LOGIN] [--target DIR]
+  aiops feedback config [--gh-user LOGIN | --clear]
   aiops ci init [--target DIR] [--provider github] [--force]
   aiops export runtime [--target DIR] [--output FILE]
   aiops version [--core DIR]
@@ -6561,7 +6562,7 @@ cmd_feedback() {
   command -v ruby >/dev/null 2>&1 || die "ruby is required for aiops feedback"
   feedback_runtime="$(default_core_dir)/runtime/ops_feedback.rb"
   [ -f "$feedback_runtime" ] || die "feedback runtime missing: $feedback_runtime"
-  [ "$#" -gt 0 ] || die "feedback requires an action: new, send"
+  [ "$#" -gt 0 ] || die "feedback requires an action: new, send, config"
   exec ruby "$feedback_runtime" "$@"
 }
 

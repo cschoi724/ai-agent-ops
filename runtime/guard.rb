@@ -679,6 +679,10 @@ module AiopsGuard
         return "aiops approve 는 Owner(사용자) 승인 명령입니다. Agent가 실행할 수 없습니다. " \
                "Owner에게 `! aiops approve TASK` (Claude Code) 또는 터미널에서 `aiops approve TASK` 를 입력해 달라고 하고 기다리세요."
       end
+      if sub == "feedback" && args.include?("config") && (args.include?("--gh-user") || args.include?("--clear") || args.any? { |arg| arg.start_with?("--gh-user=") })
+        return "aiops feedback config 는 피드백을 보낼 GitHub 계정을 정하므로 Owner(사용자)가 직접 실행해야 합니다. " \
+               "Owner에게 `! aiops feedback config --gh-user LOGIN` 을 입력해 달라고 하세요."
+      end
       if sub == "guard" && args.include?("allow-structure-edit")
         return "aiops guard allow-structure-edit 는 Operator Role 변경을 허용하므로 Owner(사용자)가 직접 실행해야 합니다."
       end
