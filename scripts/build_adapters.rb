@@ -12,6 +12,8 @@
 #   adapter.md.erb         -> codex/AGENTS.md, claude/CLAUDE.md
 #   roles/<slug>.md        -> Role subagent definitions for each tool
 #   skills/<name>/SKILL.md -> skills for each tool (same Agent Skills format)
+#   claude_skills/<name>/SKILL.md -> Claude Code only: Owner slash commands
+#                            that run a shell command when the user types them
 #   hooks                  -> built here from GUARD_* constants
 #
 # Files under <tool>/project_files/ mirror the target project layout, with a
@@ -138,6 +140,18 @@ def generated_files
     text = File.read(path)
     files["claude/project_files/dot_claude/skills/#{skill_dir}/SKILL.md"] = text
     files["codex/project_files/dot_agents/skills/#{skill_dir}/SKILL.md"] = text
+  end
+
+  # Owner slash commands: Claude Code runs their !`...` line when the user
+  # types the command (also from the Claude app over Remote Control). Codex has
+  # no equivalent, so they are Claude only. The model must never invoke them.
+  Dir.glob(File.join(SOURCE_DIR, "claude_skills", "*", "SKILL.md")).sort.each do |path|
+    data, = split_front_matter(path)
+    skill_dir = File.basename(File.dirname(path))
+    raise "#{path}: name must match directory #{skill_dir}" unless data["name"] == skill_dir
+    raise "#{path}: Owner commands need disable-model-invocation: true" unless data["disable-model-invocation"] == true
+
+    files["claude/project_files/dot_claude/skills/#{skill_dir}/SKILL.md"] = File.read(path)
   end
 
   files["claude/project_files/dot_claude/settings.json"] = pretty_json(claude_settings)

@@ -10,6 +10,15 @@
 
 ## Unreleased
 
+### Added
+
+- Owner slash commands for Claude Code: `/aiops-approve [TASK_ID]`, `/aiops-allow-structure-edit [--minutes N]`, and `/aiops-owner <aiops command>`. They run Owner-only commands when the Owner drives a session from the Claude app over Remote Control, where `! command` shell mode is not available. Claude Code runs the command's shell line when the Owner types the slash command, and the output comes back into the conversation so the agent can continue. `aiops seed` installs them with the Claude adapter (Codex has no equivalent).
+- `aiops owner-run --project DIR COMMAND...`, called by those slash commands. It splits the typed arguments shell-style, accepts only Owner commands (`approve`, `guard allow-structure-edit`, `seed`, `migrate`, `feedback config`, `agent rename` / `migrate-identities`), runs them without a shell, prints the output and exit status, and always exits 0.
+
+### Security
+
+- The slash commands set `disable-model-invocation: true`, so the model cannot invoke them. The guard blocks agents from running `aiops owner-run` and from changing `.claude/skills/aiops-approve`, `aiops-allow-structure-edit`, and `aiops-owner`. Guard messages for Owner commands now also name the slash command.
+
 ## 0.23.2 - 2026-12-16
 
 ### Fixed
