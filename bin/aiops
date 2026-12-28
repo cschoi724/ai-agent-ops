@@ -32,6 +32,7 @@ Usage:
   aiops role prompt ROLE [--target DIR] [--task TASK_ID] [--adapter codex|claude|generic] [--agent NAME]
   aiops orchestrate plan TASK_ID [--target DIR] [--operator AGENT] [--json]
   aiops approve [TASK_ID|SUFFIX] [--next-agent AGENT] [--target DIR]   (Owner only)
+  aiops owner-run --project DIR COMMAND...   (Owner slash commands only: /aiops-approve, /aiops-allow-structure-edit, /aiops-owner)
   aiops guard pre-tool-use [--provider claude-code|codex] [--target DIR] < HOOK_PAYLOAD_JSON
   aiops guard check-path PATH... [--target DIR]
   aiops guard staged [--target DIR]
@@ -6558,6 +6559,19 @@ cmd_history() {
   exec ruby "$history_runtime" "$@"
 }
 
+# Owner slash commands (.claude/skills/aiops-approve etc.) call this from their
+# !`...` line. The Ruby side accepts only Owner commands and always exits 0.
+cmd_owner_run() {
+  command -v ruby >/dev/null 2>&1 || die "ruby is required for aiops owner-run"
+  owner_runtime="$(default_core_dir)/runtime/owner_run.rb"
+  [ -f "$owner_runtime" ] || die "owner-run runtime missing: $owner_runtime"
+  case "$0" in
+    /*) owner_aiops="$0" ;;
+    *) owner_aiops="$(pwd)/$0" ;;
+  esac
+  exec ruby "$owner_runtime" "$owner_aiops" "$@"
+}
+
 cmd_feedback() {
   command -v ruby >/dev/null 2>&1 || die "ruby is required for aiops feedback"
   feedback_runtime="$(default_core_dir)/runtime/ops_feedback.rb"
@@ -7349,6 +7363,7 @@ cmd_release_check() {
     "$core/runtime/task_worktree.rb" \
     "$core/runtime/history.rb" \
     "$core/runtime/ops_feedback.rb" \
+    "$core/runtime/owner_run.rb" \
     "$core/runtime/front_matter.rb" \
     "$core/runtime/project_model.rb" \
     "$core/runtime/operating_model.rb" \
@@ -7851,6 +7866,7 @@ main() {
     knowledge) cmd_knowledge "$@" ;;
     history) cmd_history "$@" ;;
     feedback) cmd_feedback "$@" ;;
+    owner-run) cmd_owner_run "$@" ;;
     ci) cmd_ci "$@" ;;
     export) cmd_export "$@" ;;
     version) cmd_version "$@" ;;

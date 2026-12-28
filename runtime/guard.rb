@@ -57,6 +57,9 @@ module AiopsGuard
   RUNTIME_UNLOCK_PATH = ".ai_project/.runtime/#{STRUCTURE_UNLOCK_FILE}"
   OPERATOR_ROLE = "Operator Role"
   EDIT_TOOLS = %w[Edit Write MultiEdit].freeze
+  # Owner slash commands run Owner-only aiops commands without the model, so
+  # agents must not change them (for example to drop disable-model-invocation).
+  OWNER_COMMAND_DIRS = %w[aiops-approve aiops-allow-structure-edit aiops-owner].map { |name| ".claude/skills/#{name}" }.freeze
   RECEIPT_PATTERN = %r{\A\.ai_project/reports/[^/]+-transition-receipt\.json\z}i.freeze
   HISTORY_DIR = ".ai_project/history"
   HISTORY_INDEX = "INDEX.md"
@@ -70,7 +73,8 @@ module AiopsGuard
     unlock: "Owner 잠금 해제 기록",
     receipt: "aiops가 기록하는 transition receipt",
     git: "git hook·설정",
-    history: "기록보관소(.ai_project/history/)의 지난 기록"
+    history: "기록보관소(.ai_project/history/)의 지난 기록",
+    owner_command: "Owner 슬래시 명령(.claude/skills/aiops-approve 등)"
   }.freeze
 
   class Error < StandardError; end
@@ -106,7 +110,7 @@ module AiopsGuard
       roots
     end
 
-    # Returns the protection kind (:core, :structure, :receipt, :git) or nil.
+    # Returns the protection kind (:core, :structure, :receipt, :git, :history, :owner_command) or nil.
     def protection(path, base = @root)
       return nil unless aiops_project?
 
@@ -126,6 +130,7 @@ module AiopsGuard
         return :unlock if lowered == RUNTIME_UNLOCK_PATH.downcase
         return :structure if STRUCTURE_FILES.include?(lowered) && File.exist?(item) && !structure_edit_allowed?
         return :receipt if lowered.match?(RECEIPT_PATTERN)
+        return :owner_command if OWNER_COMMAND_DIRS.any? { |dir| lowered == dir || lowered.start_with?("#{dir}/") }
         return :history if sealed_history_file?(relative, item)
       end
       nil
@@ -668,7 +673,7 @@ module AiopsGuard
     def aiops_reason(args)
       sub = args.reject { |arg| arg.start_with?("-") }.first
       return "aiops update 는 core(.ai/)를 바꾸므로 Owner(사용자)가 직접 실행해야 합니다." if sub == "update" && !args.include?("--check")
-      return "aiops seed --force 는 core(.ai/)를 다시 만들므로 Owner(사용자)가 직접 실행해야 합니다." if sub == "seed" && args.include?("--force")
+      return "aiops seed --force 는 core(.ai/)를 다시 만들므로 Owner(사용자)가 직접 실행해야 합니다. Claude Code에서는 Owner가 `/aiops-owner seed ... --force` 로 실행할 수 있습니다." if sub == "seed" && args.include?("--force")
       if sub == "guard" && args.include?("write-core-digest")
         return "aiops guard write-core-digest 는 core 무결성 기준을 다시 만들므로 Owner(사용자)만 실행할 수 있습니다."
       end
@@ -677,14 +682,18 @@ module AiopsGuard
       end
       if sub == "approve" || (sub == "orchestrate" && args.include?("approve"))
         return "aiops approve 는 Owner(사용자) 승인 명령입니다. Agent가 실행할 수 없습니다. " \
-               "Owner에게 `! aiops approve TASK` (Claude Code) 또는 터미널에서 `aiops approve TASK` 를 입력해 달라고 하고 기다리세요."
+               "Owner에게 `/aiops-approve TASK` 또는 `! aiops approve TASK` (Claude Code, 원격 Claude 앱은 슬래시 명령만), 터미널에서는 `aiops approve TASK` 를 입력해 달라고 하고 기다리세요."
       end
       if sub == "feedback" && args.include?("config") && (args.include?("--gh-user") || args.include?("--clear") || args.any? { |arg| arg.start_with?("--gh-user=") })
         return "aiops feedback config 는 피드백을 보낼 GitHub 계정을 정하므로 Owner(사용자)가 직접 실행해야 합니다. " \
-               "Owner에게 `! aiops feedback config --gh-user LOGIN` 을 입력해 달라고 하세요."
+               "Owner에게 `/aiops-owner feedback config --gh-user LOGIN` 또는 `! aiops feedback config --gh-user LOGIN` 을 입력해 달라고 하세요."
+      end
+      if sub == "owner-run"
+        return "aiops owner-run 은 Owner 슬래시 명령 전용입니다. Agent가 실행할 수 없습니다. " \
+               "Owner에게 /aiops-approve, /aiops-allow-structure-edit, /aiops-owner 중 필요한 명령을 직접 입력해 달라고 하세요."
       end
       if sub == "guard" && args.include?("allow-structure-edit")
-        return "aiops guard allow-structure-edit 는 Operator Role 변경을 허용하므로 Owner(사용자)가 직접 실행해야 합니다."
+        return "aiops guard allow-structure-edit 는 Operator Role 변경을 허용하므로 Owner(사용자)가 직접 실행해야 합니다. Claude Code에서는 Owner가 `/aiops-allow-structure-edit` 를 입력하면 됩니다."
       end
 
       nil

@@ -12,11 +12,22 @@ ruby "$repo_root/scripts/build_adapters.rb" --check >/dev/null || {
 }
 
 # Both adapters must be identical once tool names and file names are neutralized.
+# The only allowed difference is text inside <% if tool == "Claude" %> blocks
+# (the Owner slash commands, which Codex does not have).
 normalize() {
   sed -e 's/Codex/TOOL_A/g; s/Claude/TOOL_A/g; s/AGENTS\.md/ADAPTER_FILE/g; s/CLAUDE\.md/ADAPTER_FILE/g' "$1"
 }
+ruby -e '
+  erb = File.read(ARGV[0])
+  text = File.read(ARGV[1])
+  erb.scan(/<% if tool == "Claude" %>(.*?)<% end %>/m).flatten.each do |block|
+    abort "Claude-only block not found in CLAUDE.md: #{block[0, 60]}" unless text.include?(block)
+    text = text.sub(block, "")
+  end
+  File.write(ARGV[2], text)
+' "$adapters/_source/adapter.md.erb" "$adapters/claude/CLAUDE.md" "$tmpdir/claude-shared.md"
 normalize "$adapters/codex/AGENTS.md" > "$tmpdir/codex.md"
-normalize "$adapters/claude/CLAUDE.md" > "$tmpdir/claude.md"
+normalize "$tmpdir/claude-shared.md" > "$tmpdir/claude.md"
 if ! cmp -s "$tmpdir/codex.md" "$tmpdir/claude.md"; then
   printf '%s\n' "Codex and Claude adapters differ beyond tool names" >&2
   diff "$tmpdir/codex.md" "$tmpdir/claude.md" >&2 || true
@@ -62,7 +73,9 @@ ruby -e '
     abort "Role subagent #{name} instructions differ between tools" unless claude_body.chomp == codex_body.chomp
   end
   skills = lambda { |dir| Dir.glob(File.join(root, dir, "*", "SKILL.md")).map { |path| [File.basename(File.dirname(path)), File.read(path)] }.sort }
-  claude_skills = skills.call("claude/project_files/dot_claude/skills")
+  owner_only = Dir.glob(File.join(root, "_source/claude_skills/*/SKILL.md")).map { |path| File.basename(File.dirname(path)) }
+  abort "Owner slash commands missing" if owner_only.empty?
+  claude_skills = skills.call("claude/project_files/dot_claude/skills").reject { |name, _| owner_only.include?(name) }
   codex_skills = skills.call("codex/project_files/dot_agents/skills")
   abort "skills differ between tools" unless claude_skills == codex_skills && !claude_skills.empty?
 ' "$adapters" || exit 1

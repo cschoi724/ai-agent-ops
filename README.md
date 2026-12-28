@@ -87,6 +87,7 @@ YourProject/
 | `aiops release` | 사용자용 release readiness 요약 |
 | `aiops seed --adapter both` | 프로젝트에 AI Ops core, Agent adapter, Role subagent, skill, `.ai/` 보호 hook 연결 |
 | `aiops guard verify-core` | `.ai/` core 무결성 확인 |
+| `/aiops-approve`, `/aiops-allow-structure-edit`, `/aiops-owner <명령>` (Claude Code 슬래시 명령) | Owner 전용 명령을 슬래시 명령으로 실행. 원격(Claude 앱, Remote Control)처럼 `! 명령`을 쓸 수 없을 때 쓴다. seed가 Claude 어댑터에 설치하고, 모델은 부를 수 없고(`disable-model-invocation`), Agent는 파일을 고칠 수 없다(guard). 내부에서 `aiops owner-run`이 Owner 명령(approve, guard allow-structure-edit, seed, migrate, feedback config, agent rename/migrate-identities)만 셸 없이 실행하고 결과를 보여 준다 |
 | `aiops guard allow-structure-edit` / `lock-structure` | Owner가 Agent에게 Operator Role 변경을 잠시 허용하거나 다시 잠금 |
 | `aiops approve [TASK_ID\|끝자리] [--next-agent AGENT] [--all]` | Owner 전용 승인 단축 명령. 승인 대기 Task가 하나면 ID 없이, 여러 개면 Task ID로(`aiops orchestrate plan`이 알려 주는 명령), `--all`이면 모두 승인. 끝자리는 승인 대기 Task 중에서만 찾는다. 같은 팀에 같은 Role 담당이 여럿이면 Lead가 Task의 `execution_agent`에 역할에 맞는 담당을 적어 두고, aiops는 임의로 고르지 않는다(`--next-agent`는 Owner가 직접 바꿀 때만). 프로젝트 폴더와 팀 Operator는 알아서 채움 (Claude Code에서는 `! aiops approve T-20261208-007`) |
 | `aiops orchestrate next --operator AGENT` | Operator 팀의 열린 Task 전체와 다음 단계, 진행 중 수, 지금 같이 시작할 Task(경로가 겹치지 않는 Task) 계산 (읽기 전용) |
@@ -148,7 +149,7 @@ YourProject/
 - guard는 세션 폴더에서 위로 올라가며 `.ai`나 `.ai_project`가 있는 폴더를 프로젝트로 본다. 프로젝트 안의 앱 저장소나 팀 작업 폴더에서 세션을 열어도 보호된다.
 - 동시 진행 Task 수 제한은 없다. 팀 Task들은 팀 작업 폴더 하나를 같이 쓰고, 진행 중인 Task끼리 `allowed_paths`가 겹치면 나중 Task는 시작할 수 없다. Agent는 자기 경로만 stage·commit한다(`git add .`, `git commit -a`, `git reset --hard` 같은 폴더 전체 명령은 guard가 막는다).
 - Agent 도구는 transition receipt, `.git/hooks/`, `.git/config`, `.git/aiops/`, `.ai_project/.runtime/structure_edit_until`을 쓸 수 없다.
-- Owner 승인(`aiops approve`, `--owner-approved`), `git commit --no-verify`, `core.hooksPath` 변경, `aiops update`, `aiops seed --force`, `aiops guard write-core-digest`, `aiops guard allow-structure-edit`는 Owner가 직접 터미널에서 실행한다. Agent 도구 호출은 차단된다.
+- Owner 승인(`aiops approve`, `--owner-approved`), `git commit --no-verify`, `core.hooksPath` 변경, `aiops update`, `aiops seed --force`, `aiops guard write-core-digest`, `aiops guard allow-structure-edit`는 Owner가 직접 터미널에서 실행한다(Claude Code에서는 `! 명령` 또는 위 Owner 슬래시 명령). Agent 도구 호출은 차단된다.
 - Owner 승인은 Operator Role을 가진 Agent가 있는 팀의 Task에 필요하다. Operator가 없는 다른 팀은 기존 흐름대로 승인한다. Task에 `team`이 없거나 `team`이 없는 Operator가 있으면 모든 Task에 필요하다.
 - Owner 승인과 재작업 허용 횟수는 Task 파일이 아니라 transition receipt 기준으로 확인한다. Task의 `approved_by`, `rework_limit`을 손으로 고쳐도 승인이 되지 않는다.
 - Codex는 프로젝트 hook을 처음 한 번 `/hooks`에서 trust해야 실행한다.

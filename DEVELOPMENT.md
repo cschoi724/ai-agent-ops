@@ -120,6 +120,7 @@ aiops (sh)
 | `front_matter.rb` | YAML front matter 공통 reader. `split`/`read`(오류면 `FrontMatter::Error`, 상태 변경용), `data`(깨지면 nil, 목록용), `problem`(doctor 깨진 Task 파일 경고). runtime의 front matter 읽기는 모두 여기로 모은다 | `module FrontMatter` |
 | `task_worktree.rb` | 병렬 Task(공유 팀 폴더): 수 제한 없음, 시작 시 같은 팀·폴더 진행 중 Task와 `allowed_paths` 겹침 검사(`start_problem`), 변경 경로 검사에서 이웃 Task 경로 제외(`neighbor_paths`), `aiops worktree checks`(`.ai_project/checks` 프로젝트 점검) | `module TaskWorktree` |
 | `ops_feedback.rb` | `aiops feedback new/send`: aiops 자체 문제를 `.ai_project/ops_feedback/FB-*.md`(`aiops.ops_feedback.v1`)에 기록하고, 보내기 전에 프로젝트 내용으로 보이는 것(제품 파일 이름, 커밋 번호, 외부 주소, 코드 블록, 긴 로그, 비밀값, `private_words.txt`)이 있으면 멈추고(`findings`), 프로젝트·팀·Agent 이름, 경로, 이메일, 비밀값(`History::SECRET_PATTERNS`)을 가려 `[aiops-feedback]` GitHub 이슈로 보낸다. 받는 레포 `AIOPS_FEEDBACK_REPO`. gh 계정은 `resolve_gh_user`: `--gh-user` → `AIOPS_FEEDBACK_GH_USER` → 사용자 설정(`aiops feedback config`, `$XDG_CONFIG_HOME/aiops/config.json`) → gh 로그인이 하나면 그 계정, 여럿이면 멈춤. 목록·해결 명령은 없다(판단은 개발 쪽) | `module OpsFeedback` |
+| `owner_run.rb` | `aiops owner-run --project DIR WORDS...`: Claude Code Owner 슬래시 명령(`_source/claude_skills/`: `/aiops-approve`, `/aiops-allow-structure-edit`, `/aiops-owner`)의 `!`\`...\`` 줄이 부른다. 원격(Claude 앱, Remote Control)에서는 `! 명령`을 못 써서 만들었다. 인자를 셸 규칙으로 나누고 `COMMANDS`(approve, guard allow-structure-edit, seed, migrate, feedback config, agent rename/migrate-identities)만 셸 없이 실행, 결과와 exit을 출력하고 항상 0으로 끝난다. 모델 호출은 `disable-model-invocation`, Agent 실행·파일 수정은 guard(`owner-run`, `:owner_command`)가 막는다 | `module OwnerRun` |
 | (팀 저장소) | `TaskWorktree.team_entry/repository/base_branch/folder`가 Agent Registry `teams[].repository`를 읽는다. `task_cleanup.rb`는 `@git_dir`(팀 저장소)에서 branch를 정리하고 상태는 운영 루트(`status_git`)에서 본다(`split_repository?`). `TaskRiskProfiles.git_change_set`은 팀 저장소 Task를 작업 폴더 기준으로 본다. doctor가 팀 저장소를 점검한다. 정책 `policies/team_repository_policy.md` | |
 | `history.rb` | `aiops history new/index/lint`: `.ai_project/history/` 기록보관소(INDEX.md 한 줄 목록, `aiops.history.v1` 기록 템플릿 `templates/history/record.md`, 크기·형식 검사, 예전 기록은 note만). doctor의 history 경고와 "보고서 없이 보관된 Task" 경고가 `mentioned_task_ids`를 쓴다 | `module History` |
 | `tool_extras.rb` | seed·doctor용 Role subagent, skill, hook 설정 설치와 상태 점검(settings 병합) | `class ToolExtras` |
@@ -191,7 +192,7 @@ bin/aiops status --target "$d"
 - [ ] 새 기계 출력이면 `schemas/<name>.schema.json` + `aiops validate <name> FILE` validator
 - [ ] 새 runtime/schema/템플릿 필수 파일이면 `cmd_release_check`의 required 목록에 추가
 - [ ] 새 최상위 디렉터리면 `Formula/ai-agent-ops.rb` install 목록과 release-check의 Formula 검사에 추가
-- [ ] 어댑터·subagent·skill·hook 변경은 `templates/tool_adapters/_source/`만 수정하고 `ruby scripts/build_adapters.rb`로 재생성 (Claude·Codex 동일 지원, parity 테스트)
+- [ ] 어댑터·subagent·skill·hook 변경은 `templates/tool_adapters/_source/`만 수정하고 `ruby scripts/build_adapters.rb`로 재생성 (Claude·Codex 동일 지원, parity 테스트. 예외: `_source/claude_skills/`의 Owner 슬래시 명령은 Codex에 같은 기능이 없어 Claude 전용)
 - [ ] 도움말: `usage_all` / `usage_quick` / `usage_machine` / `usage_command_help` (ko/en), `tests/e2e_help_ux.sh`
 - [ ] 사용자 출력 ko/en 라벨, Agent 고유명·기계값 비번역
 - [ ] 판단 로직 변경이면 snapshot/health/inspect/validate/doctor 사본 일관성 (§4.4)
