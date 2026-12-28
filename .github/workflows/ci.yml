@@ -19,9 +19,12 @@ jobs:
       - name: Run tests
         run: scripts/test.sh
 
+  # Ruby 3 compatibility on Linux: Linux Homebrew installs aiops with Ruby 3,
+  # and Linux runners are plentiful (macOS arm64 runners often queue for a
+  # long time). The macOS job above keeps the system Ruby 2.6 path.
   test-ruby3:
     name: e2e on Ruby 3.3
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
 
     steps:
       - name: Checkout

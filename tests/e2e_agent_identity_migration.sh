@@ -138,8 +138,8 @@ set -e
 [ "$rollback_status" -ne 0 ]
 [ "$registry_hash" = "$(shasum -a 256 "$registry" | awk '{print $1}')" ]
 [ "$active_hash" = "$(shasum -a 256 "$active" | awk '{print $1}')" ]
-[ "$(stat -f '%Lp' "$registry" 2>/dev/null || stat -c '%a' "$registry")" = "640" ]
-[ "$(stat -f '%Lp' "$active" 2>/dev/null || stat -c '%a' "$active")" = "640" ]
+[ "$(stat -c '%a' "$registry" 2>/dev/null || stat -f '%Lp' "$registry")" = "640" ]
+[ "$(stat -c '%a' "$active" 2>/dev/null || stat -f '%Lp' "$active")" = "640" ]
 if find "$project/.ai_project" -name '.aiops-agent-identity-*' -print | grep -q .; then
   printf '%s\n' "Agent identity rollback left temporary files" >&2
   exit 1

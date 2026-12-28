@@ -120,7 +120,11 @@ expect 0 "write registry keeps operator" "$(tool_payload Write "$(ruby -rjson -e
 ")")"
 expect 2 "write registry drops operator" "$(tool_payload Write "$(ruby -rjson -e 'puts JSON.generate("file_path" => ".ai_project/agent_registry.md", "content" => "---\nagents: []\n---\n")')")"
 expect 2 "multiedit registry grants operator" "$(tool_payload MultiEdit '{"file_path":".ai_project/agent_registry.md","edits":[{"old_string":"team: core\n    roles: [Execution Role]","new_string":"team: x\n    roles: [Execution Role]"},{"old_string":"[Execution Role]","new_string":"[Execution Role, Operator Role]"}]}')"
-expect 2 "case variant registry drops operator" "$(tool_payload Write '{"file_path":".ai_project/Agent_Registry.md","content":"---\nagents: []\n---\n"}')"
+# On a case-insensitive filesystem (macOS default) Agent_Registry.md is the
+# registry itself; on a case-sensitive one (Linux) it is a different file.
+if [ -e "$project/.ai_project/AGENT_REGISTRY.md" ]; then
+  expect 2 "case variant registry drops operator" "$(tool_payload Write '{"file_path":".ai_project/Agent_Registry.md","content":"---\nagents: []\n---\n"}')"
+fi
 expect 2 "notebook edit registry" "$(tool_payload NotebookEdit '{"notebook_path":".ai_project/agent_registry.md"}')"
 expect 0 "patch registry adds agent" "$(patch_payload '*** Begin Patch
 *** Update File: .ai_project/agent_registry.md

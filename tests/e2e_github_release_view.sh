@@ -129,8 +129,14 @@ for invalid_json in "$tmpdir"/repository-*.json; do
   }
 done
 
+# A PATH with git but without gh. /usr/bin is not used: Linux runners ship gh
+# there, and the test Ruby may live elsewhere.
 mkdir -p "$tmpdir/no-gh-bin"
-PATH="$tmpdir/no-gh-bin:/usr/bin:/bin" ruby "$repo_root/runtime/github_release_status.rb" \
+for tool in git uname sh; do
+  ln -s "$(command -v "$tool")" "$tmpdir/no-gh-bin/$tool"
+done
+ruby_bin="$(command -v ruby)"
+PATH="$tmpdir/no-gh-bin" "$ruby_bin" "$repo_root/runtime/github_release_status.rb" \
   --target "$project" > "$tmpdir/no-gh.json"
 ruby -rjson -e '
   data = JSON.parse(File.read(ARGV[0]))
@@ -138,7 +144,7 @@ ruby -rjson -e '
 ' "$tmpdir/no-gh.json"
 
 mkdir -p "$tmpdir/non-git"
-PATH="$tmpdir/no-gh-bin:/usr/bin:/bin" ruby "$repo_root/runtime/github_release_status.rb" \
+PATH="$tmpdir/no-gh-bin" "$ruby_bin" "$repo_root/runtime/github_release_status.rb" \
   --target "$tmpdir/non-git" > "$tmpdir/non-git.json" 2> "$tmpdir/non-git.err"
 [ ! -s "$tmpdir/non-git.err" ] || {
   printf '%s\n' "non-Git branch detection leaked stderr" >&2

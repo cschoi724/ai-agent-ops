@@ -123,11 +123,13 @@ expect 0 "ls with a glob is not checked" "$(bash_payload "ls .ai_project/**/*.md
 # --- without ruby the hook blocks instead of letting calls through ---
 set +e
 mkdir -p "$tmpdir/noruby"
-for tool in /usr/bin/*; do
+# PATH holds only links to /bin and /usr/bin tools except Ruby: on Linux /bin
+# is /usr/bin, and runners keep a system Ruby there.
+for tool in /bin/* /usr/bin/*; do
   case "$(basename "$tool")" in ruby*|irb*|erb*|gem*) ;; *) ln -s "$tool" "$tmpdir/noruby/" 2>/dev/null || true ;; esac
 done
 payload="$(bash_payload "ls")"
-printf "%s" "$payload" | (cd "$project" && PATH="/bin:$tmpdir/noruby" env -u CLAUDE_PROJECT_DIR /bin/sh "$aiops" guard pre-tool-use >/dev/null 2>"$tmpdir/guard.err")
+printf "%s" "$payload" | (cd "$project" && PATH="$tmpdir/noruby" /usr/bin/env -u CLAUDE_PROJECT_DIR /bin/sh "$aiops" guard pre-tool-use >/dev/null 2>"$tmpdir/guard.err")
 status=$?
 set -e
 [ "$status" -eq 2 ] || fail "guard without ruby: expected exit 2, got $status"
