@@ -35,7 +35,11 @@ for pid in $pids; do
 done
 ids="$(sed -n 's/^task_id: //p' "$tmpdir"/create-*.out | sort)"
 [ "$(printf '%s\n' "$ids" | wc -l | tr -d ' ')" -eq 6 ] || fail "expected 6 created IDs: $ids"
-[ "$(printf '%s\n' "$ids" | uniq | wc -l | tr -d ' ')" -eq 6 ] || fail "concurrent creates reused a Task ID: $ids"
+[ "$(printf '%s\n' "$ids" | uniq | wc -l | tr -d ' ')" -eq 6 ] || {
+  for out in "$tmpdir"/create-*.out; do printf '== %s\n' "${out##*/}" >&2; cat "$out" >&2; done
+  find "$project/.ai_project" -name 'T-*' -exec ls -l --full-time {} + >&2 2>/dev/null || find "$project/.ai_project" -name 'T-*' >&2
+  fail "concurrent creates reused a Task ID: $ids"
+}
 [ ! -e "$project/.ai_project/.runtime/locks/task-create.lock" ] || fail "task create lock was not released"
 
 # --- an explicit ID already used in another queue is refused ---
