@@ -10,6 +10,8 @@
 
 ## Unreleased
 
+## 0.24.1 - 2026-12-29
+
 ### Fixed
 
 - `/aiops-owner seed --force`가 프로젝트의 `.ai` 링크를 자기 자신으로 다시 걸던 문제를 고쳤다. `owner-run`은 링크를 따라간 실제 aiops를 실행하고, `seed`는 core 경로의 링크를 풀어서 쓴다. copy 모드 `.ai` 안의 aiops로 `seed --force`를 하면 core를 지우게 되므로 거부한다.
