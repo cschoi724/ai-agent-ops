@@ -76,4 +76,23 @@ grep -q 'ARGUMENTS' "$tmpdir/raw.out" && grep -q '^결과: 실행하지 않음$'
 "$aiops" owner-run --project "$tmpdir/missing" approve > "$tmpdir/missing.out" || fail "owner-run should exit 0"
 grep -q '^결과: 실행하지 않음$' "$tmpdir/missing.out" || fail "a missing project should be refused"
 
+# 7. /aiops-owner seed --force runs through the project's .ai link. It must
+#    relink .ai to the real core, never to the project's own .ai path.
+real_core="$(cd "$repo_root" && pwd -P)"
+run_skill aiops-owner "seed --adapter both --force --target ." > "$tmpdir/reseed.out"
+grep -q '^결과: 성공 (exit 0)$' "$tmpdir/reseed.out" || { cat "$tmpdir/reseed.out" >&2; fail "seed --force through /aiops-owner should succeed"; }
+[ "$(readlink "$project/.ai")" = "$real_core" ] || { ls -la "$project/.ai" >&2; fail "seed --force through .ai should link .ai to the real core"; }
+[ -f "$project/.ai/VERSION" ] || fail ".ai should still reach the core after seed --force"
+
+# 8. A copy-mode .ai cannot reseed itself: seed --force would delete the core it runs from.
+copy_project="$tmpdir/Copy Project"
+mkdir -p "$copy_project"
+"$aiops" seed --target "$copy_project" --core "$repo_root" --mode copy --adapter claude > "$tmpdir/copy-seed.out"
+if "$copy_project/.ai/bin/aiops" seed --target "$copy_project" --mode copy --force > "$tmpdir/copy-reseed.out" 2>&1; then
+  fail "seed --force from the project's own .ai copy should be refused"
+fi
+grep -q "core is the project's own .ai copy" "$tmpdir/copy-reseed.out" || { cat "$tmpdir/copy-reseed.out" >&2; fail "the refusal should explain why"; }
+[ -f "$copy_project/.ai/VERSION" ] || fail "the refused seed must leave .ai in place"
+chmod -R u+w "$copy_project/.ai"
+
 printf '%s\n' "ok: owner run"

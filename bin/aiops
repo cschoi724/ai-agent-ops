@@ -3024,9 +3024,17 @@ cmd_seed() {
   target="$(abs_path "$target")"
   core="$(abs_path "$core")"
   require_core "$core"
+  # Resolve symlinks: aiops run through a project's .ai link must not link .ai to itself.
+  core="$(cd "$core" && pwd -P)"
 
   [ -d "$target" ] || die "target directory not found: $target"
   [ "$target" != "$core" ] || die "target cannot be the ai-agent-ops core directory"
+  target_real="$(cd "$target" && pwd -P)"
+  case "$core/" in
+    "$target_real/.ai/"*)
+      die "core is the project's own .ai copy ($core); run seed with the installed aiops (for example: aiops seed --target $target)"
+      ;;
+  esac
 
   target_ai="$target/.ai"
 

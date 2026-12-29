@@ -86,6 +86,9 @@ end
 if $PROGRAM_NAME == __FILE__
   aiops = ARGV.shift.to_s
   abort "usage: owner_run.rb AIOPS_PATH [--project DIR] WORDS..." if aiops.empty?
-  OwnerRun.run(File.expand_path(aiops), ARGV)
+  aiops = File.expand_path(aiops)
+  # Run the real aiops, not the project's .ai link, so seed --force never relinks .ai to itself.
+  aiops = File.realpath(aiops) if File.exist?(aiops)
+  OwnerRun.run(aiops, ARGV)
   exit 0
 end
