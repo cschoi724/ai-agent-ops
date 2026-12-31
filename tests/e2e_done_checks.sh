@@ -229,7 +229,6 @@ set_status "$task_file" approved "Dev Agent" "Execution Role"
 "$repo_root/bin/aiops" task accept T-20261201-012 --target "$project" > /dev/null
 "$repo_root/bin/aiops" task transition T-20261201-012 --target "$project" --to blocked --role "Execution Role" --by "Dev Agent" --blocker "waiting" --next-decision "resume" > /dev/null
 grep -q '^blocked_from: in_progress' "$task_file" || fail "blocked should record blocked_from"
-sed -i.bak -e 's/^target_agent: .*/target_agent: Dev Agent/' -e 's/^target_role: .*/target_role: Execution Role/' "$task_file" && rm -f "$task_file.bak"
 model 'done_checks: off
 '
 "$repo_root/bin/aiops" task accept T-20261201-012 --target "$project" > "$tmpdir/12.out" || fail "a Task blocked after start should resume"

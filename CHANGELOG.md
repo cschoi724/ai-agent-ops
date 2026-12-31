@@ -10,6 +10,15 @@
 
 ## Unreleased
 
+### Fixed
+
+- 여러 팀이 main 하나를 같이 쓸 때 다른 팀의 커밋이 이 Task의 범위 밖 변경으로 잡혀 `task accept`/`task advance`가 막히던 문제를 고쳤다(#126, #131). `base_sha` 이후 커밋은 이 Task의 제품 경로를 바꿨거나 메시지에 이 Task ID만 적힌 것만 검사하고, 막을 때 커밋을 알려 준다. 나머지는 `참고:`로 보여 준다. 커밋 안 된 범위 밖 변경은 그대로 막는다.
+- 시작한 Task를 `blocked`로 바꿨다가 다시 시작하면 `base_sha`가 새로 적혀 그 전 커밋의 범위 검사가 빠지던 문제를 고쳤다.
+- `blocked` Task를 `task accept`로 다시 시작할 때 `--role` 없이는 Lead Role로 보고 거부하던 문제를 고쳤다(#128).
+- `task transition`이 `--dispatched-by`를 받아 Operator를 확인하고 Task 기록에 남긴다(#127).
+- guard가 경로로 실행한 컴파일된 프로그램을 스크립트로 보고 1MB가 넘으면 막던 문제를 고쳤다(#138).
+- 동시에 만든 Task가 같은 번호를 받아 한쪽이 덮어써질 수 있던 문제를 고쳤다. Ubuntu 26.04의 `mkdir`(uutils)은 동시에 실행하면 둘 이상 성공할 수 있어 `flock`으로 바꿨다.
+
 ## 0.24.1 - 2026-12-29
 
 ### Fixed

@@ -154,6 +154,7 @@ module TaskRiskProfiles
               end
     {
       "repository" => true,
+      "folder" => target,
       "base" => base,
       "base_resolved" => resolved,
       "paths" => (changed + untracked).uniq.sort

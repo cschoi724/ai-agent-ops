@@ -48,6 +48,8 @@ module AiopsGuard
   FIND_ACTIONS = %w[-delete -exec -execdir -ok -okdir -fprint -fprint0 -fprintf -fls].freeze
   MAX_SHELL_DEPTH = 6
   MAX_SCRIPT_BYTES = 1_000_000
+  # First bytes of ELF and Mach-O (32/64-bit, both byte orders, universal) files.
+  COMPILED_MAGIC = %w[7f454c46 feedface feedfacf cefaedfe cffaedfe cafebabe].map { |hex| [hex].pack("H*") }.freeze
 
   # Agents may edit the Agent Registry with file-edit tools as long as the
   # enabled Operator Role holders stay the same; shell writes cannot be checked.
@@ -577,7 +579,12 @@ module AiopsGuard
     def script_reason(path, shell:)
       full = File.expand_path(path, @cwd)
       return nil unless File.file?(full)
-      return "#{path} 가 너무 커서 안전하게 검사할 수 없습니다." if File.size(full) > MAX_SCRIPT_BYTES
+      # A compiled program is not a script; it is treated like the same
+      # program called by name.
+      return nil if COMPILED_MAGIC.include?(File.binread(full, 4).to_s)
+      if File.size(full) > MAX_SCRIPT_BYTES
+        return "#{path} 는 1MB가 넘는 스크립트라 안전하게 검사할 수 없습니다. 보호 대상을 바꿔서 막힌 것은 아닙니다. 꼭 필요하면 Owner(사용자)에게 직접 실행을 부탁하세요."
+      end
 
       text = File.read(full)
       shebang = text.lines.first.to_s
