@@ -62,6 +62,7 @@ class TaskLifecycle
     @target = File.expand_path(@options[:target])
     @task_id = @options[:task_id]
     @checks = []
+    @notes = []
   end
 
   def run
@@ -230,8 +231,13 @@ class TaskLifecycle
     end
     raise LifecycleError, "workflow does not allow automatic transition: #{@from} -> #{@to}" unless @transition
 
-    @actor_role = (@options[:role] || @task["target_role"]).to_s
     allowed_roles = Array(@transition["allowed_roles"])
+    @actor_role = (@options[:role] || @task["target_role"]).to_s
+    # Blocking hands the Task to the Lead Role; resuming hands it back to the
+    # Role that works in the resumed status.
+    if @from == "blocked" && @options[:role].nil? && !allowed_roles.include?(@actor_role)
+      @actor_role = @transition["next_role"].to_s
+    end
     unless allowed_roles.include?(@actor_role) || allowed_roles.include?("any")
       raise LifecycleError, "#{@actor_role} cannot transition #{@from} -> #{@to}"
     end
@@ -266,6 +272,9 @@ class TaskLifecycle
     @actor = requested_agent || assigned_resolution.agent
     unless @actor
       candidates = eligible_agents(@actor_role)
+      # A resumed Task has no target_agent; the Lead's execution_agent names it.
+      named = @from == "blocked" ? @task[RECEIVER_HINT_FIELDS[@actor_role].to_s].to_s.strip : ""
+      candidates = [find_agent(named)].compact unless named.empty?
       if candidates.length != 1
         names = candidates.map { |agent| agent_name(agent) }.join(", ")
         raise LifecycleError, "cannot choose #{@actor_role} actor#{names.empty? ? '' : ": #{names}"}; set Task target_agent or use --by"
@@ -588,18 +597,91 @@ class TaskLifecycle
       raise LifecycleError, "recorded Git base cannot be resolved: #{changes['base']}; refresh Task base metadata"
     end
 
-    changed = changes["paths"]
+    commits = changes["base"] ? commits_since(changes["folder"], changes["base"]) : []
+    changed = changes["base"] ? uncommitted_paths(changes["folder"]) : changes["paths"]
     allowed = Array(@task["allowed_paths"]).map { |path| path.to_s.sub(%r{/+\z}, "") }.reject(&:empty?)
     # Changes inside paths of other running Tasks in the same folder belong to them.
     neighbors = TaskWorktree.neighbor_paths(@target, @task)
     in_scope = lambda do |path, prefixes|
       prefixes.any? { |prefix| prefix == "." || path == prefix || path.start_with?("#{prefix}/") }
     end
-    outside = changed.reject do |path|
-      tool_setup_path?(path) || in_scope.call(path, allowed) || in_scope.call(path, neighbors)
+    outside_scope = lambda do |paths|
+      paths.reject { |path| tool_setup_path?(path) || in_scope.call(path, allowed) || in_scope.call(path, neighbors) }
     end
+    outside = outside_scope.call(changed)
     raise LifecycleError, "changed paths outside Task allowed_paths: #{outside.join(', ')}" unless outside.empty?
-    check("allowed_paths", true, "#{changed.length} changed path(s) are within Task scope or running neighbor Tasks")
+
+    # Teams share one main, so commits after the base may belong to anyone. A
+    # commit is checked as this Task's work when it changes the Task's product
+    # paths or names only this Task; the others are only mentioned.
+    product = allowed.reject { |path| tool_setup_path?(path) || tool_setup_path?("#{path}/") }
+    still_changed = commits.empty? ? [] : git_paths(changes["folder"], "diff", "--name-only", "-z", changes["base"], "--")
+    own, others = commits.partition do |commit|
+      commit["task_ids"] == [@task_id] || commit["paths"].any? { |path| in_scope.call(path, product) }
+    end
+    problems = own.map do |commit|
+      paths = outside_scope.call(commit["paths"] & still_changed).reject { |path| undone?(changes["folder"], own, path) }
+      "#{paths.join(', ')} (commit #{commit['sha'][0, 10]} #{commit['subject']})" unless paths.empty?
+    end.compact
+    unless problems.empty?
+      problem = "changed paths outside Task allowed_paths: #{problems.join('; ')}; revert those paths, or ask the Lead Role to add them to allowed_paths"
+      # A blocked Task may resume to fix this; the next step still stops on it.
+      raise LifecycleError, problem unless @from == "blocked"
+      @notes << problem
+    end
+    ignored = others.reject { |commit| outside_scope.call(commit["paths"] & still_changed).empty? }
+    unless ignored.empty?
+      shown = ignored.first(3).map { |commit| "#{commit['sha'][0, 10]} #{commit['subject']}" }.join(", ")
+      shown += " 외 #{ignored.length - 3}개" if ignored.length > 3
+      @notes << "이 Task와 관련 없다고 본 커밋 #{ignored.length}개가 범위 밖 파일을 바꿈: #{shown}"
+    end
+    count = (changed + own.flat_map { |commit| commit["paths"] & still_changed }).uniq.length
+    message = "#{count} changed path(s) are within Task scope or running neighbor Tasks"
+    message += "; #{ignored.length} unrelated commit(s) outside scope not checked" unless ignored.empty?
+    check("allowed_paths", true, message)
+  end
+
+  # True when this Task's commits (newest first) left the path as it was
+  # before the first of them, for example after a revert.
+  def undone?(folder, commits, path)
+    touching = commits.select { |commit| commit["paths"].include?(path) }
+    blob_at(folder, "#{touching.last['sha']}^", path) == blob_at(folder, touching.first["sha"], path)
+  end
+
+  def blob_at(folder, revision, path)
+    output, _error, _status = Open3.capture3("git", "-C", folder, "rev-parse", "--verify", "--quiet", "#{revision}:#{path}")
+    output.strip
+  end
+
+  def uncommitted_paths(folder)
+    (git_paths(folder, "diff", "--name-only", "-z", "HEAD", "--") +
+      git_paths(folder, "ls-files", "--others", "--exclude-standard", "-z")).uniq.sort
+  end
+
+  def git_paths(folder, *args)
+    git_text(folder, *args).split("\0").reject(&:empty?)
+  end
+
+  def git_text(folder, *args)
+    output, error, status = Open3.capture3("git", "-C", folder, *args)
+    raise LifecycleError, "cannot inspect Git changes: #{error.strip}" unless status.success?
+
+    output.force_encoding(Encoding::UTF_8).scrub
+  end
+
+  # Commits on HEAD after the base. -c lists a merge's paths only when the
+  # merge itself changed them.
+  def commits_since(folder, base)
+    shas = git_text(folder, "rev-list", "#{base}..HEAD").split("\n")
+    shas.map do |sha|
+      message = git_text(folder, "show", "-s", "--format=%B", sha)
+      {
+        "sha" => sha,
+        "subject" => message.lines.first.to_s.strip[0, 60],
+        "task_ids" => message.scan(/\bT-\d{8}-\d{3,}(?!\d)/).uniq,
+        "paths" => git_paths(folder, "diff-tree", "-r", "-c", "--root", "--no-commit-id", "--name-only", "-z", sha)
+      }
+    end
   end
 
   # AI Ops records and AI tool setup files (written by aiops seed / migrate)
@@ -966,8 +1048,10 @@ class TaskLifecycle
     if @status_ref
       task["status_ref"] = @status_ref
       task["status_ref_sha"] = @status_ref_sha
-      task["base_ref"] = @status_ref
-      task["base_sha"] = @status_ref_sha
+      unless resumes_started_work?
+        task["base_ref"] = @status_ref
+        task["base_sha"] = @status_ref_sha
+      end
     end
     body = append_event(@task_body)
     writes = { @task_path => YAML.dump(task) + "---\n" + body, @receipt_path => JSON.pretty_generate(@receipt) + "\n" }
@@ -979,6 +1063,13 @@ class TaskLifecycle
     board_path = File.join(@target, ".ai_project", "task_board.md")
     writes[board_path] = board_projection(board_path) if File.file?(board_path)
     writes
+  end
+
+  # Resuming started work keeps its base commit, so what it committed before
+  # the block is still checked against allowed_paths.
+  def resumes_started_work?
+    from = @task["blocked_from"].to_s
+    @from == "blocked" && !["", "approved"].include?(from) && !@task["base_sha"].to_s.empty?
   end
 
   def append_event(body)
@@ -1186,6 +1277,7 @@ class TaskLifecycle
     puts "결과: #{@options[:check] ? '전이 준비 완료, 파일 변경 없음' : @summary}"
     puts "근거: #{@evidence.empty? ? @options[:validation_skip_reason] : @evidence.join(', ')}"
     puts "위험: #{@options[:risks].empty? ? '없음' : @options[:risks].join('; ')}"
+    @notes.each { |note| puts "참고: #{note}" }
     puts "점검: #{@project_checks['result']} (#{@project_checks['log']})" if @project_checks
     puts "다음 작업: #{@next_action}"
     puts "모델 추천: aiops model recommend --role \"#{@actor_role}\" --target \"#{@target}\" --task #{@task_id}" if @command == "accept"

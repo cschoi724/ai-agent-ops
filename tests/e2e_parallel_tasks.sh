@@ -218,4 +218,77 @@ grep -q 'aiops approve --all' "$tmpdir/approve.out" || fail "aiops approve shoul
 (cd "$project" && "$aiops" approve --all) > "$tmpdir/approve.out" 2>&1 || { cat "$tmpdir/approve.out" >&2; fail "aiops approve --all failed"; }
 [ "$(field "$e" status)" = "approved" ] && [ "$(field "$f" status)" = "approved" ] || fail "approve --all did not approve both Tasks"
 
+# --- commits on a shared main: only this Task's commits count for allowed_paths ---
+shared="$tmpdir/shared"
+mkdir -p "$shared"
+cp -R "$project/.ai_project" "$shared/.ai_project"
+rm -rf "$shared/.ai_project/tasks/active" "$shared/.ai_project/reports" "$shared/.ai_project/handoffs"
+mkdir -p "$shared/.ai_project/tasks/active" "$shared/.ai_project/reports" "$shared/.ai_project/handoffs" "$shared/src/a" "$shared/src/b"
+printf '%s\n' '---' 'schema: aiops.operating_model.v1' 'canonical_status_ref: main' '---' > "$shared/.ai_project/operating_model.md"
+ln -s "$repo_root" "$shared/.ai"
+printf '.ai\n.ai_project/\n' > "$shared/.gitignore"
+printf 'a\n' > "$shared/src/a/a.txt"
+printf 'b\n' > "$shared/src/b/b.txt"
+printf 'c\n' > "$shared/src/b/한글.txt"
+git -C "$shared" init -q -b main
+git -C "$shared" add .
+git -C "$shared" commit -qm init
+# YAML quotes a SHA such as 08...; start from one so quoted values are covered.
+n=0
+until git -C "$shared" rev-parse HEAD | grep -q '^0[0-7]*[89]'; do
+  n=$((n + 1))
+  git -C "$shared" commit -q --amend -m "init $n"
+done
+project="$shared"
+s1=T-20261118-201
+actor="Charlie Execution Agent"
+approve_task "$s1" src/a
+ok "shared accept" "$aiops" task accept "$s1" --target "$shared"
+printf 'report\n' > "$shared/.ai_project/reports/${s1}_task-report.md"
+base="$(field "$s1" base_sha)"
+[ -n "$base" ] || fail "accept should record base_sha"
+printf 'mine\n' >> "$shared/src/a/a.txt"
+git -C "$shared" commit -qm "mine" src/a
+
+printf 'other\n' >> "$shared/src/b/b.txt"
+printf 'other\n' >> "$shared/src/b/한글.txt"
+git -C "$shared" commit -qm "other team change" src/b
+ok "another team's commit" "$aiops" task advance "$s1" --target "$shared" --check
+grep -q '참고: .*other team change' "$tmpdir/out.txt" || { cat "$tmpdir/out.txt" >&2; fail "the ignored commit should be shown"; }
+
+printf 'dirty\n' >> "$shared/src/b/b.txt"
+expect_fail "uncommitted outside path" "outside Task allowed_paths: src/b/b.txt" "$aiops" task advance "$s1" --target "$shared" --check
+git -C "$shared" checkout -q -- src/b
+
+printf 'mixed\n' >> "$shared/src/a/a.txt"
+printf 'mixed\n' >> "$shared/src/b/한글.txt"
+git -C "$shared" commit -qam "mixed commit"
+expect_fail "own commit outside scope" "src/b/한글.txt (commit .* mixed commit)" "$aiops" task advance "$s1" --target "$shared" --check
+git -C "$shared" revert --no-edit HEAD >/dev/null
+ok "reverted commit" "$aiops" task advance "$s1" --target "$shared" --check
+
+printf 'named\n' >> "$shared/src/b/b.txt"
+git -C "$shared" commit -qam "$s1 extra"
+expect_fail "commit naming the Task" "commit .* $s1 extra" "$aiops" task advance "$s1" --target "$shared" --check
+
+# --- blocking and resuming keeps the base and hands the Task back to Execution ---
+expect_fail "transition dispatcher role" "does not have Operator Role" "$aiops" task transition "$s1" --target "$shared" --to blocked \
+  --role "Execution Role" --by "$actor" --dispatched-by "Charlie Verification Agent" --blocker w --next-decision r
+expect_fail "transition dispatcher registered" "dispatcher is not registered" "$aiops" task transition "$s1" --target "$shared" --to blocked \
+  --role "Execution Role" --by "$actor" --dispatched-by "Nobody" --blocker w --next-decision r
+[ "$(field "$s1" status)" = in_progress ] || fail "a refused transition must not change the Task"
+ok "block with dispatcher" "$aiops" task transition "$s1" --target "$shared" --to blocked \
+  --role "Execution Role" --by "$actor" --dispatched-by "Charlie Project Agent" --blocker w --next-decision r
+grep -q '진행 지시: Charlie Project Agent / Operator Role' "$shared/.ai_project/tasks/active/$s1.md" || fail "the Task log should record the dispatcher"
+[ "$(field "$s1" base_sha)" = "$base" ] || fail "blocking started work should keep base_sha"
+ok "resume without --role" "$aiops" task accept "$s1" --target "$shared" --by "$actor"
+[ "$(field "$s1" target_role)" = "Execution Role" ] || fail "resuming should return the Task to Execution Role"
+[ "$(field "$s1" base_sha)" = "$base" ] || fail "resuming should keep base_sha"
+expect_fail "resume does not hide own commit" "commit .* $s1 extra" "$aiops" task advance "$s1" --target "$shared" --check
+
+s2=T-20261118-202
+approve_task "$s2" src/c
+ok "block an approved Task" "$aiops" task transition "$s2" --target "$shared" --to blocked --role "Execution Role" --by "$actor" --blocker w --next-decision r
+ok "resume an approved Task" "$aiops" task accept "$s2" --target "$shared" --by "$actor" --dispatched-by "Charlie Project Agent"
+
 printf '%s\n' "ok: parallel tasks"

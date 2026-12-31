@@ -40,7 +40,6 @@ ids="$(sed -n 's/^task_id: //p' "$tmpdir"/create-*.out | sort)"
   find "$project/.ai_project" -name 'T-*' -exec ls -l --full-time {} + >&2 2>/dev/null || find "$project/.ai_project" -name 'T-*' >&2
   fail "concurrent creates reused a Task ID: $ids"
 }
-[ ! -e "$project/.ai_project/.runtime/locks/task-create.lock" ] || fail "task create lock was not released"
 
 # --- an explicit ID already used in another queue is refused ---
 first_id="$(printf '%s\n' "$ids" | head -n 1)"
@@ -51,10 +50,18 @@ if "$aiops" task create --target "$project" --queue archive --id "$first_id" --t
 fi
 grep -q "task already exists" "$tmpdir/dup.out" || { cat "$tmpdir/dup.out" >&2; fail "missing duplicate create message"; }
 
-# --- a stale lock left by a killed process is recovered ---
-mkdir -p "$project/.ai_project/.runtime/locks/task-create.lock"
-touch -t 202001010000 "$project/.ai_project/.runtime/locks/task-create.lock"
-create_task active stale >"$tmpdir/stale.out" 2>&1 || { cat "$tmpdir/stale.out" >&2; fail "stale lock should be recovered"; }
+# --- task create waits for the lock; a killed holder leaves nothing behind ---
+lock="$project/.ai_project/.runtime/locks/task-create.flock"
+ruby -e 'f = File.open(ARGV[0], "w"); f.flock(File::LOCK_EX); File.write(ARGV[1], ""); sleep 60' "$lock" "$tmpdir/held" &
+holder=$!
+while [ ! -e "$tmpdir/held" ]; do sleep 0.1; done
+create_task active waiting >"$tmpdir/wait.out" 2>&1 &
+waiter=$!
+sleep 1
+grep -q '^task_id: ' "$tmpdir/wait.out" && fail "task create should wait while another session holds the lock"
+kill -9 "$holder"
+wait "$holder" 2>/dev/null || true
+wait "$waiter" || { cat "$tmpdir/wait.out" >&2; fail "task create should continue after the holder dies"; }
 
 # --- duplicate Task files are reported and block lookups ---
 src="$(find "$project/.ai_project/tasks" -name "$first_id.md")"

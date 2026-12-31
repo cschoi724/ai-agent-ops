@@ -73,7 +73,7 @@ Usage:
   aiops task advance TASK_ID [--target DIR] [--by AGENT] [--role ROLE] [--next-agent AGENT] [--evidence PATH] [--dispatched-by AGENT] [--owner-approved] [--check] [--json]
   aiops task accept TASK_ID [--target DIR] [--by AGENT] [--role ROLE] [--dispatched-by AGENT] [--check] [--json]
   aiops task close TASK_ID [--target DIR] [--by ACTOR] [--check|--apply] [--delete-remote] [--json]
-  aiops task transition TASK_ID --to STATUS --role ROLE [--target DIR] [--by AGENT] [--reason TEXT] [--blocker TEXT] [--next-decision TEXT]
+  aiops task transition TASK_ID --to STATUS --role ROLE [--target DIR] [--by AGENT] [--dispatched-by OPERATOR] [--reason TEXT] [--blocker TEXT] [--next-decision TEXT]
   aiops task lock TASK_ID --by AGENT [--target DIR] [--role ROLE] [--session ID]
   aiops task unlock TASK_ID --by AGENT [--target DIR]
   aiops handoff create TASK_ID --from ROLE --to ROLE --next-action TEXT [--target DIR]
@@ -1179,27 +1179,43 @@ task_next_id() {
 }
 
 # Serialize Task ID allocation and file creation across concurrent sessions.
-# A lock older than one minute is treated as left behind by a killed process.
+# flock on descriptor 9: this shell keeps the lock after ruby exits, and the
+# system releases it when the process ends, so no stale lock is left behind.
+# (mkdir is not a safe lock: uutils mkdir on Ubuntu 26.04 can succeed twice.)
 task_create_lock() {
-  task_create_lock_dir="$1/.ai_project/.runtime/locks/task-create.lock"
   mkdir -p "$1/.ai_project/.runtime/locks" || die "cannot create .ai_project/.runtime/locks"
-  lock_tries=0
-  while ! mkdir "$task_create_lock_dir" 2>/dev/null; do
-    if [ -n "$(find "$task_create_lock_dir" -prune -mmin +1 2>/dev/null)" ]; then
-      rmdir "$task_create_lock_dir" 2>/dev/null || true
-      continue
-    fi
-    lock_tries=$((lock_tries + 1))
-    [ "$lock_tries" -le 150 ] || die "task create is busy in another session; retry: ${task_create_lock_dir#$1/}"
-    sleep 0.2 2>/dev/null || sleep 1
-  done
-  trap 'rmdir "$task_create_lock_dir" 2>/dev/null' EXIT
-  trap 'rmdir "$task_create_lock_dir" 2>/dev/null; exit 130' INT TERM
+  exec 9>"$1/.ai_project/.runtime/locks/task-create.flock"
+  ruby -e '
+    lock = File.for_fd(9, "w", autoclose: false)
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 30
+    until lock.flock(File::LOCK_EX | File::LOCK_NB)
+      exit 1 if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+      sleep 0.05
+    end
+  ' || die "task create is busy in another session; retry"
 }
 
 task_create_unlock() {
-  rmdir "$task_create_lock_dir" 2>/dev/null || true
-  trap - EXIT INT TERM
+  exec 9>&-
+}
+
+# Checks the Operator named by --dispatched-by and prints its registered name.
+task_dispatcher_name() {
+  ruby -I"$(default_core_dir)/runtime" -rtask_worktree -ragent_identity -e '
+    target, requested, actor, role = ARGV
+    registry = AgentIdentity::Registry.new(TaskWorktree.agents(target))
+    agent = registry.resolve_any(requested).agent
+    abort "error: dispatcher is not registered: #{requested}" unless agent
+    name = registry.name(agent)
+    abort "error: dispatcher is not enabled: #{name}" unless agent["status"] == "enabled"
+    unless Array(agent["roles"]).include?("Operator Role")
+      abort "error: #{name} does not have Operator Role; only the Owner can grant it in the Agent Registry"
+    end
+    if ["Execution Role", "Verification Role"].include?(role) && !actor.empty? && registry.resolve_any(actor).agent == agent
+      abort "error: Operator #{name} cannot perform #{role} work; dispatch a separate #{role} Agent"
+    end
+    puts name
+  ' "$@"
 }
 
 task_duplicate_ids() {
@@ -4755,6 +4771,7 @@ EOF
       reason="task transition"
       blocker=""
       next_decision=""
+      dispatched_by=""
 
       while [ "$#" -gt 0 ]; do
         case "$1" in
@@ -4777,6 +4794,11 @@ EOF
             shift
             [ "$#" -gt 0 ] || die "--by requires a value"
             actor="$1"
+            ;;
+          --dispatched-by)
+            shift
+            [ "$#" -gt 0 ] || die "--dispatched-by requires a value"
+            dispatched_by="$1"
             ;;
           --reason)
             shift
@@ -4818,6 +4840,10 @@ EOF
 
       target="$(abs_path "$target")"
       task_file="$(task_find_file "$target" "$task_id")" || die "task not found: $task_id"
+      if [ -n "$dispatched_by" ]; then
+        dispatched_by="$(task_dispatcher_name "$target" "$dispatched_by" "$actor" "$role")" || exit 1
+        reason="$reason (진행 지시: $dispatched_by / Operator Role)"
+      fi
       from_status="$(task_yaml_field "$task_file" status)"
       workflow="$(task_yaml_field "$task_file" workflow)"
       locked_by="$(task_yaml_field "$task_file" locked_by)"
@@ -4908,6 +4934,19 @@ EOF
       blocked_from_value="__AIOPS_NULL__"
       [ "$to_status" != "blocked" ] || blocked_from_value="$from_status"
 
+      # Blocking started work keeps its base commit, so commits made before the
+      # block are still checked against allowed_paths after it resumes.
+      base_ref_value="$status_ref"
+      base_sha_value="$status_ref_sha"
+      if [ "$to_status" = "blocked" ] && [ "$from_status" != "approved" ]; then
+        kept_base_sha="$(task_yaml_field "$task_file" base_sha)"
+        if [ -n "$kept_base_sha" ] && git -C "$target" cat-file -e "$kept_base_sha^{commit}" 2>/dev/null; then
+          base_sha_value="$kept_base_sha"
+          base_ref_value="$(task_yaml_field "$task_file" base_ref)"
+          [ -n "$base_ref_value" ] || base_ref_value="$status_ref"
+        fi
+      fi
+
       transition_tmp="${TMPDIR:-/tmp}/aiops-task-transition-${task_id}-$$.md"
       cp "$task_file" "$transition_tmp" || die "failed to stage task transition"
 
@@ -4947,8 +4986,8 @@ EOF
               "blocked_from=$blocked_from_value" \
               "status_ref=$status_ref" \
               "status_ref_sha=$status_ref_sha" \
-              "base_ref=$status_ref" \
-              "base_sha=$status_ref_sha"
+              "base_ref=$base_ref_value" \
+              "base_sha=$base_sha_value"
           else
             task_update_front_matter "$transition_tmp" \
               "status=$to_status" \
@@ -4985,6 +5024,7 @@ EOF
       info "to: $to_status"
       info "workflow: $workflow"
       info "role: $role"
+      [ -z "$dispatched_by" ] || info "dispatched_by: $dispatched_by / Operator Role"
       info "next_role: $next_role"
       [ -z "$checkpoint" ] || info "checkpoint: $checkpoint"
       [ -z "$canonical_publish" ] || info "canonical_publish: $canonical_publish"

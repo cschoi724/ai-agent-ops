@@ -64,7 +64,7 @@ aiops task status T-YYYYMMDD-001 --source canonical
 
 - Task에 기록된 `status_ref_sha`가 현재 canonical SHA와 다르면 전이를 차단한다.
 - Task에 `status_ref_sha`가 아직 없고, 로컬 Task 상태가 canonical Task 상태와 다르면 전이를 차단한다.
-- 전이가 허용되면 현재 `canonical_status_ref`, `status_ref_sha`, `base_ref`, `base_sha`를 Task front matter에 기록한다.
+- 전이가 허용되면 현재 `canonical_status_ref`, `status_ref_sha`, `base_ref`, `base_sha`를 Task front matter에 기록한다. 시작한 Task를 `blocked`로 바꾸거나 다시 시작할 때는 기존 `base_ref`, `base_sha`를 유지한다.
 
 예시:
 

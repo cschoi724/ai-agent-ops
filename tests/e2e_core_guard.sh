@@ -293,6 +293,13 @@ expect 2 "shell script file" "$(bash_payload 'sh scripts/evil.sh')"
 expect 2 "direct script file" "$(bash_payload './scripts/evil.sh')"
 expect 2 "python script file" "$(bash_payload 'python3 scripts/evil.py')"
 expect 0 "harmless script" "$(bash_payload 'sh scripts/fine.sh')"
+# Compiled programs are not scripts, whatever their size; large scripts stay refused.
+ruby -e 'File.binwrite(ARGV[0], ["cffaedfe"].pack("H*") + "\0" * 1_100_000); File.binwrite(ARGV[1], ["7f454c46"].pack("H*") + "\0" * 1_100_000); File.write(ARGV[2], "#!/bin/sh\n" + "# x\n" * 300_000)' \
+  "$project/scripts/macho" "$project/scripts/elf" "$project/scripts/large.sh"
+expect 0 "large Mach-O program by path" "$(bash_payload './scripts/macho --version')"
+expect 0 "large ELF program by path" "$(bash_payload './scripts/elf --version')"
+expect 2 "large script by path" "$(bash_payload './scripts/large.sh')"
+rm -f "$project/scripts/macho" "$project/scripts/elf" "$project/scripts/large.sh"
 
 # --- fail closed on unreadable payloads ---
 expect 2 "malformed payload" '{"tool_name": "Bash", '
